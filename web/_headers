@@ -1,0 +1,4 @@
+# Cloudflare Pages: check with the server on every load, so updates show right away.
+# Unchanged files come back as a small "304 Not Modified".
+/*
+  Cache-Control: no-cache

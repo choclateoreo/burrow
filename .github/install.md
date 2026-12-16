@@ -7,7 +7,7 @@
 | Older Mac with an Intel chip | `Burrow-mac-x64.dmg` |
 | Ubuntu, Debian, Mint | `Burrow-linux.deb` |
 | Other Linux | `Burrow-linux.AppImage` |
-| Phone or tablet | No file: open https://burrow-f3x.pages.dev/ |
+| Phone or tablet | No file: open https://burrow-f3x.pages.dev/ or https://choclateoreo.github.io/burrow/ |
 
 Burrow is not code-signed, so your computer warns that the publisher is unknown. Only continue if you downloaded it from this page.
 

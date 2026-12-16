@@ -92,6 +92,7 @@ function eventHandler(live) {
       Object.assign(entry, { state: e.ok ? 'ok' : 'failed', output: e.text });
       node.replaceWith(entryNode(entry));
       if (['write_file', 'edit_file', 'delete_file', 'run_command'].includes(entry.name) && !$('files').hidden) files.refresh();
+      setStatus('Waiting for the model');
     } else if (e.type === 'plan' || (e.type === 'todo' && !e.agent)) {
       $('progress').hidden = false;
       $(e.type).replaceChildren(...steps(e.type === 'plan' ? 'Workflow' : 'To do', e.type === 'plan' ? e.steps : e.items));
@@ -135,7 +136,9 @@ async function busy(job) {
   $('stop').hidden = false; $('send').hidden = true;
   const live = liveReply();
   try {
-    await job(await picker.ensure(controller.signal), controller.signal, eventHandler(live));
+    const llm = await picker.ensure(controller.signal);
+    setStatus('Waiting for the model');
+    await job(llm, controller.signal, eventHandler(live));
     setStatus('');
   } catch (e) {
     setStatus('');

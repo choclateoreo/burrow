@@ -54,9 +54,9 @@ async function listApi(s, provider = 'api') {
   const res = await apiFetch(s, '/models', { signal: AbortSignal.timeout(15000) });
   let { data = [] } = await res.json();
   if (isOpenRouter(s.apiUrl)) data = data.filter(m => m.id.endsWith(':free'));
-  // The first one becomes the default, so models seen to follow the tool format go on top, then coding models.
+  // The first one becomes the default, so models tested with the tool format go on top, fastest first, then coding models.
   const rank = ({ id }) => {
-    const tried = ['nemotron-3-ultra', 'muse-ember', 'flint'].findIndex(name => id.includes(name));
+    const tried = ['muse-ember', 'nemotron-3-ultra', 'flint'].findIndex(name => id.includes(name));
     return tried >= 0 ? tried : /cod(e|er|ing)/i.test(id) ? 10 : 20;
   };
   data.sort((a, b) => rank(a) - rank(b));

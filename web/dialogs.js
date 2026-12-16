@@ -1,6 +1,7 @@
 // Settings and skills dialogs, and what they store.
 import { el } from './render.js';
 import { BUILTIN_SKILLS, parseSkill } from './core.js';
+import { saveAccount, loadAccount } from './sync.js';
 
 const $ = id => document.getElementById(id);
 
@@ -28,6 +29,8 @@ export function settingsDialog(onSave) {
     for (const key of keys) $(key).value = now[key];
     $('sound').checked = load('sound', true);
     $('motion').checked = load('motion', false);
+    $('account-password').value = '';
+    $('account-status').textContent = '';
     dialog.returnValue = '';
     dialog.showModal();
   };
@@ -38,6 +41,24 @@ export function settingsDialog(onSave) {
     applyMotion();
     save('settings', Object.fromEntries(keys.map(key => [key, $(key).value.trim()])));
     onSave();
+  });
+  // Syncs what is typed in the form. Logging in only fills the form; Save keeps it on this device.
+  async function account(work) {
+    const buttons = [$('account-load'), $('account-save')];
+    for (const b of buttons) b.disabled = true;
+    $('account-status').textContent = 'Working…';
+    try { $('account-status').textContent = await work($('account-name').value.trim().toLowerCase(), $('account-password').value); }
+    catch (e) { $('account-status').textContent = e.message; }
+    for (const b of buttons) b.disabled = false;
+  }
+  $('account-save').onclick = () => account(async (name, password) => {
+    await saveAccount(name, password, { apiKey: $('apiKey').value.trim(), apiUrl: $('apiUrl').value.trim() });
+    return 'Saved to your account.';
+  });
+  $('account-load').onclick = () => account(async (name, password) => {
+    const found = await loadAccount(name, password);
+    for (const key of ['apiKey', 'apiUrl']) if (typeof found[key] === 'string' && found[key]) $(key).value = found[key];
+    return 'Keys filled in. Press Save to use them.';
   });
   $('settings-cancel').onclick = () => dialog.close();
   $('open-settings').onclick = open;

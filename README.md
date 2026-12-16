@@ -155,6 +155,11 @@ Tests: `npm test` in `desktop/`. [ARCHITECTURE.md](ARCHITECTURE.md) explains how
 Add `GROQ_API_KEY` to the Vercel project and redeploy. When the free models cannot answer, the relay uses it
 for short conversations. The key never reaches visitors.
 
+## Accounts (site owner)
+
+Add an Upstash Redis database to the Vercel project (**Storage** tab) and redeploy. Visitors can then save their
+keys under a name and password. Keys are encrypted in the browser, so the server cannot read them.
+
 ## More free models with your own keys
 
 Paste several keys into **Settings > API keys**, separated by commas. Burrow tells OpenRouter, Groq, Gemini,

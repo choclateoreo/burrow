@@ -16,13 +16,13 @@ const PER_MINUTE = 15;
 const allowedOrigins = () => ['app://burrow', 'https://choclateoreo.github.io', 'https://burrow-f3x.pages.dev', ...(process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean)];
 
 // Returns the origin to allow, or null. Same-site requests may carry no Origin header.
-function checkOrigin(request) {
+export function checkOrigin(request) {
   const origin = request.headers.get('origin');
   if (!origin || origin === new URL(request.url).origin) return origin ?? '';
   return allowedOrigins().includes(origin) ? origin : null;
 }
 
-function reply(status, body, origin, headers = {}) {
+export function reply(status, body, origin, headers = {}) {
   return new Response(body, {
     status,
     headers: {
@@ -32,11 +32,11 @@ function reply(status, body, origin, headers = {}) {
   });
 }
 
-const fail = (status, message, origin) => reply(status, JSON.stringify({ error: { message } }), origin);
+export const fail = (status, message, origin) => reply(status, JSON.stringify({ error: { message } }), origin);
 
 // shortcut: counts per server instance, move to a shared store if one visitor keeps using up the daily quota.
 const visits = new Map();
-function tooMany(ip, now = Date.now()) {
+export function tooMany(ip, now = Date.now()) {
   if (visits.size > 5000) visits.clear();
   const recent = (visits.get(ip) ?? []).filter(t => now - t < 60_000);
   recent.push(now);

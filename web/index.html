@@ -127,6 +127,14 @@
     <label>API address<input id="apiUrl" type="url" required></label>
     <label>API keys, separated by commas (OpenRouter, Groq, Gemini, Cerebras, Hugging Face)<input id="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
     <p class="note">The key stays in this browser. It is sent only to the API address above.</p>
+    <details>
+      <summary>Account: use your keys on other devices</summary>
+      <p class="note">Your keys are encrypted here before they are sent. Do not use your real name or a password from another site. A forgotten password cannot be reset.</p>
+      <label>Account name<input id="account-name" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+      <label>Password, 10 characters or more<input id="account-password" type="password" autocomplete="current-password"></label>
+      <div class="actions"><button id="account-load" type="button">Log in and get my keys</button><button id="account-save" type="button">Save my keys to my account</button></div>
+      <p class="note" id="account-status" role="status"></p>
+    </details>
     <label class="check"><input id="sound" type="checkbox"> Play a sound when a task finishes</label>
     <label class="check"><input id="motion" type="checkbox"> Animate even if this device asks for less motion</label>
     <div class="actions"><button id="settings-cancel" type="button">Cancel</button><button value="save" class="primary">Save</button></div>

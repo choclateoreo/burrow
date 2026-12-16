@@ -1,12 +1,12 @@
 // The model picker: lists what is available, remembers the choice, loads on demand.
 import { el } from './render.js';
-import { listModels, createLLM, nextBest } from './providers.js';
+import { listModels, createLLM, nextBest, backupsFor } from './providers.js';
 import { abortable } from './workspace.js';
 import { getSettings, load, save } from './dialogs.js';
 
 const $ = id => document.getElementById(id);
-const GROUPS = { cloud: 'Cloud, nothing to download', ollama: 'Ollama on this computer', api: 'Your API key', browser: 'In this browser' };
-const keyOf = m => `${m.provider}:${m.id}`;
+const GROUPS = { cloud: 'Cloud, nothing to download', ollama: 'Ollama on this computer', api: 'Your API keys', browser: 'In this browser' };
+const keyOf = m => `${m.provider}:${m.service && m.service !== 'OpenRouter' ? `${m.service}:` : ''}${m.id}`;
 const gigabytes = n => `${(n / 1e9).toFixed(1)} GB`;
 
 export function modelPicker(setStatus) {
@@ -57,7 +57,7 @@ export function modelPicker(setStatus) {
     const model = models.find(m => keyOf(m) === key) ?? selected();
     if (!model) throw new Error('There is no model to use yet. Open Settings to add an API key or connect Ollama.');
     if (model.provider === 'browser' && loadedKey !== keyOf(model)) report(`Loading ${model.label}`);
-    const llm = await abortable(createLLM({ ...model, others: nextBest(models, model) }, getSettings(), report, signal), signal);
+    const llm = await abortable(createLLM({ ...model, others: nextBest(models, model), backups: backupsFor(models, model), settings: getSettings() }, getSettings(), report, signal), signal);
     if (model.provider === 'browser') { loadedKey = keyOf(model); changed(); }
     return llm;
   }

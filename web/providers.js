@@ -1,6 +1,7 @@
 // Model backends: the shared cloud relay, WebLLM in the browser, a local Ollama server, or any OpenAI-compatible API.
 import { CLOUD_URL } from './config.js';
 import { abortable } from './workspace.js';
+import { fitContext } from './core.js';
 
 const DEFAULTS = { ollamaUrl: 'http://localhost:11434', apiUrl: 'https://openrouter.ai/api/v1', apiKey: '' };
 
@@ -28,8 +29,52 @@ const withDefaults = settings => {
   return s;
 };
 // The relay speaks the same protocol as an API, but must never be sent the visitor's own key.
-const cloud = s => ({ ...s, apiUrl: CLOUD_URL, apiKey: '' });
+const cloud = s => ({ ...s, apiUrl: CLOUD_URL, apiKey: '', relay: true });
 const isOpenRouter = url => /^https:\/\/openrouter\.ai(\/|$)/.test(url);
+
+// Free services told apart by how their keys start. A key is only ever sent to its own service.
+// `context` is kept low where the free plan allows only a few thousand tokens a minute.
+const SERVICES = [
+  { name: 'OpenRouter', key: /^sk-or-/, url: 'https://openrouter.ai/api/v1' },
+  { name: 'Groq', key: /^gsk_/, url: 'https://api.groq.com/openai/v1', context: 7500, pick: [/gpt-oss-120b/, /qwen/, /llama-3\.3-70b/] },
+  { name: 'Gemini', key: /^(AIza|AQ\.)/, url: 'https://generativelanguage.googleapis.com/v1beta/openai', pick: [/gemini-[\d.]+-flash$/, /flash/] },
+  { name: 'Cerebras', key: /^csk-/, url: 'https://api.cerebras.ai/v1', context: 7500, pick: [/gpt-oss-120b/, /qwen/] },
+  { name: 'Hugging Face', key: /^hf_/, url: 'https://router.huggingface.co/v1', pick: [/Qwen.*Coder/i, /gpt-oss-120b/] },
+];
+const NOT_CHAT = /whisper|embed|tts|guard|image|audio|orpheus|imagen|veo|live|transcri|rerank|moderation/i;
+
+// The services there are keys for, each with its own settings. A custom API address gets every key, as before.
+export function services(settings) {
+  const s = withDefaults(settings);
+  const keys = s.apiKey.split(/[\s,]+/).filter(Boolean);
+  if (!isOpenRouter(s.apiUrl)) return [{ name: '', s }];
+  return SERVICES.map(service => ({ ...service, s: { ...s, apiUrl: service.url,
+    apiKey: keys.filter(k => (SERVICES.find(x => x.key.test(k)) ?? SERVICES[0]) === service).join(',') } }))
+    .filter(service => service.s.apiKey);
+}
+
+async function listService(service) {
+  const models = await listApi(service.s);
+  return models.filter(m => !NOT_CHAT.test(m.id)).map(m => ({ ...m, id: m.id.replace(/^models\//, ''),
+    label: service.name ? `${service.name}: ${m.label.replace(/^models\//, '')}` : m.label,
+    service: service.name, contextTokens: service.context ?? m.contextTokens }));
+}
+
+// One model from each other service, to move to when the chosen one reaches its limit.
+export function backupsFor(models, chosen) {
+  const by = new Map();
+  for (const m of models) {
+    if (m.provider !== 'api' || (chosen.provider === 'api' && m.service === chosen.service)) continue;
+    by.set(m.service, [...(by.get(m.service) ?? []), m]);
+  }
+  return [...by].map(([name, list]) => {
+    for (const want of SERVICES.find(x => x.name === name)?.pick ?? []) {
+      const found = list.filter(m => want.test(m.id)).sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }))[0];
+      if (found) return found;
+    }
+    return list[0];
+  });
+}
 
 // Resolves even when a server is down. The returned array carries
 // `errors: {cloud?, ollama?, api?}` so the interface can explain what is missing.
@@ -37,12 +82,11 @@ export async function listModels(settings, { ollama: wantOllama = true } = {}) {
   const s = withDefaults(settings);
   const errors = {};
   const attempt = (name, promise) => promise.catch(e => { errors[name] = e.message; return []; });
-  // Without a key OpenRouter is unusable, so do not contact it.
-  const wantApi = s.apiKey || !isOpenRouter(s.apiUrl);
   const [shared, ollama, api] = await Promise.all([
     CLOUD_URL ? attempt('cloud', listApi(cloud(s), 'cloud')) : [],
     wantOllama ? attempt('ollama', listOllama(s)) : [],
-    wantApi ? attempt('api', listApi(s)) : [],
+    // Without a key OpenRouter is unusable, so services() leaves it out.
+    Promise.all(services(s).map(service => attempt('api', listService(service)))).then(lists => lists.flat()),
   ]);
   const browser = BROWSER_MODELS.map(({ fallbackId, ...model }) => model);
   return Object.assign([...shared, ...browser, ...ollama, ...api], { errors });
@@ -73,7 +117,7 @@ export async function createLLM(model, settings, onProgress = () => {}, signal) 
   const s = withDefaults(settings);
   if (model.provider === 'browser') return browserLLM(model, onProgress);
   if (model.provider === 'ollama') return ollamaLLM(model, s, signal);
-  if (model.provider === 'api') return apiLLM(model, s);
+  if (model.provider === 'api') return apiLLM(model, services(s).find(x => x.name === (model.service ?? ''))?.s ?? s);
   if (model.provider === 'cloud') return apiLLM(model, cloud(s));
   throw new Error(`Unknown model provider: ${model.provider}`);
 }
@@ -194,20 +238,27 @@ async function apiFetch(s, path, options = {}) {
 // Seconds to wait after each "too many requests". Long jobs pass the per-minute cap easily.
 const WAITS = [20, 30, 45, 60];
 
-async function patientFetch(s, path, body, spare, signal, onNotice) {
-  const waits = [...(s.waits ?? WAITS)];
+// `spare` holds {id, s} entries. `target` is the one in use, and is changed when another takes over.
+async function patientFetch(target, body, spare, signal, onNotice) {
+  const waits = [...(target.s.waits ?? WAITS)];
+  const name = x => (x.s.name ? `${x.s.name} ` : '') + x.id.replace(/:free$/, '');
   for (;;) {
-    try { return await apiFetch(s, path, postJson(body, signal)); } catch (e) {
-      if (!e.rateLimited) throw e;
-      if (/used up for today/i.test(e.message)) throw e; // shared by every model, and no short wait helps
-      // "Too many requests" is our relay counting the visitor, so another model would not help there.
-      if (spare.length && !/too many requests/i.test(e.message)) {
-        const next = spare.shift();
-        onNotice?.(`${body.model.replace(/:free$/, '')} is too busy. Switching to ${next.replace(/:free$/, '')}.`);
-        body.model = next;
+    const { s } = target;
+    if (s.relay || isOpenRouter(s.apiUrl)) body.reasoning = { effort: target.effort }; else delete body.reasoning;
+    const fitted = target.context ? fitContext(body.messages, target.context - Math.min(body.max_tokens, target.context / 3)) : body.messages;
+    const max_tokens = target.context ? Math.min(body.max_tokens, Math.floor(target.context / 3)) : body.max_tokens;
+    try { return await apiFetch(s, '/chat/completions', postJson({ ...body, model: target.id, messages: fitted, max_tokens }, signal)); } catch (e) {
+      if (!e.rateLimited && !(spare.length && /API error (402|413)|rejected the key/.test(e.message))) throw e;
+      // The relay's own limits cover all its models, so only another service helps there.
+      const shared = /too many requests|used up for today/i.test(e.message);
+      const next = spare.findIndex(x => !shared || x.s.apiUrl !== s.apiUrl);
+      if (next >= 0) {
+        const [other] = spare.splice(next, 1);
+        onNotice?.(`${name(target)} is too busy. Switching to ${name(other)}.`);
+        Object.assign(target, other);
         continue;
       }
-      if (!waits.length) throw e;
+      if (!e.rateLimited || /used up for today/i.test(e.message) || !waits.length) throw e;
       const seconds = waits.shift();
       onNotice?.(`Too many requests for the free service. Waiting ${seconds} seconds, then carrying on.`);
       await abortable(new Promise(done => setTimeout(done, seconds * 1000)), signal);
@@ -229,16 +280,24 @@ export function nextBest(models, chosen) {
 function apiLLM(model, s) {
   if (!s.apiKey && isOpenRouter(s.apiUrl)) throw new Error('Add your OpenRouter API key in settings first.');
   let standIn = ''; // the model answering in place of the chosen one, if any
-  let current = model.id; // moves on when a cloud model is too busy, and stays there for this job
+  // Moves on when a model is too busy, and stays there for this job.
+  const target = { id: model.id, s };
+  const usable = services(model.settings);
+  const spare = [
+    ...(model.others ?? []).map(id => ({ id, s })),
+    ...(model.backups ?? []).map(m => {
+      const service = usable.find(x => x.name === m.service);
+      return service && { id: m.id, s: { ...service.s, name: service.name }, context: service.context };
+    }).filter(Boolean),
+  ].filter(x => x.id !== model.id || x.s.apiUrl !== s.apiUrl);
   return {
     // The relay refuses bodies over 400,000 characters (MAX_BODY), so stay well under that at 3 characters per token.
     contextTokens: Math.min(model.contextTokens || 32768, model.provider === 'cloud' ? 100000 : Infinity),
     async stream({ messages, maxTokens, effort, signal, onDelta, onFinish, onNotice }) {
-      const body = { model: current, messages, stream: true, max_tokens: maxTokens };
-      if (model.provider === 'cloud' || isOpenRouter(s.apiUrl)) body.reasoning = { effort: effort === 'max' ? 'high' : effort };
-      const spare = (model.others ?? []).filter(id => id !== current);
-      const res = await patientFetch(s, '/chat/completions', body, spare, signal, onNotice);
-      current = body.model;
+      const body = { messages, stream: true, max_tokens: maxTokens };
+      target.effort = effort === 'max' ? 'high' : effort;
+      const res = await patientFetch(target, body, spare, signal, onNotice);
+      const current = target.id;
       let text = '', finish;
       for await (const line of readLines(res.body)) {
         if (!line.startsWith('data:')) continue; // SSE comments are keep-alives
@@ -246,7 +305,7 @@ function apiLLM(model, s) {
         if (data === '[DONE]') { finish ??= 'stop'; break; }
         const chunk = JSON.parse(data);
         if (chunk.error) throw new Error(`API: ${chunk.error.message || chunk.error}`);
-        if (model.provider === 'cloud' && chunk.model) {
+        if (target.s.relay && chunk.model) {
           // Names may gain a date, as in google/gemma-4-31b-it-20260402:free.
           const now = chunk.model.startsWith(current.replace(/:free$/, '')) ? '' : chunk.model.replace(/:free$/, '');
           if (now && now !== standIn) onNotice?.(`${current === model.id ? model.label : current.replace(/:free$/, '')} is busy right now, so ${now} is answering instead.`);

@@ -149,3 +149,10 @@ Limits of the shared cloud models:
 Tests: `npm test` in `desktop/`. [ARCHITECTURE.md](ARCHITECTURE.md) explains how the parts fit together.
 
 [MIT](LICENSE). The bundled WebLLM library is Apache 2.0; see `web/vendor/web-llm.LICENSE`.
+
+## More free models with your own keys
+
+Paste several keys into **Settings > API keys**, separated by commas. Burrow tells OpenRouter, Groq, Gemini,
+Cerebras and Hugging Face keys apart by how they start, and sends each key only to its own service. When a
+model reaches its limit, the next service takes over. Keys stay in your browser. Leave the API address as it
+is. Each service has its own age rules (Gemini requires 18 or older), so read its terms before signing up.

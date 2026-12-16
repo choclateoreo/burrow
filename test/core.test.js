@@ -4,7 +4,7 @@ import { parseToolCalls, stripThinking, cutInventedResults } from '../web/protoc
 import { runAgent, compact, fitContext, parseSkill, BUILTIN_SKILLS } from '../web/core.js';
 import { runWorkflow, parsePlan, approved } from '../web/workflow.js';
 import { runPanel } from '../web/persist.js';
-import { readLines, createLLM, nextBest, gpuFailed } from '../web/providers.js';
+import { readLines, createLLM, nextBest, gpuFailed, services, backupsFor, listModels } from '../web/providers.js';
 import { normalizePath, abortable, folderWorkspace, memoryWorkspace } from '../web/workspace.js';
 
 const call = (name, args = {}) =>
@@ -318,4 +318,28 @@ test('a chat-only model gets a short prompt without tools', async () => {
   await runAgent(s.args);
   assert.equal(s.seen.length, 1);
   assert.doesNotMatch(s.seen[0].messages[0].content, /<tool|write_file/);
+});
+
+test('each key goes only to its own service, and the next service takes over at the limit', async t => {
+  const settings = { apiKey: 'sk-or-one, gsk_two, AIzaThree' };
+  assert.deepEqual(services(settings).map(x => [x.name, x.s.apiKey]), [['OpenRouter', 'sk-or-one'], ['Groq', 'gsk_two'], ['Gemini', 'AIzaThree']]);
+  assert.equal(services({ apiKey: 'gsk_two', apiUrl: 'http://mine' })[0].s.apiUrl, 'http://mine');
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url, o) => {
+    const host = new URL(url).host, auth = o.headers?.Authorization;
+    if (url.endsWith('/models')) {
+      const data = host.includes('groq') ? [{ id: 'whisper-large' }, { id: 'openai/gpt-oss-120b' }]
+        : host.includes('google') ? [{ id: 'models/gemini-3-flash' }, { id: 'models/gemini-10-flash' }] : [{ id: 'a/b:free' }];
+      return Response.json({ data });
+    }
+    asked.push([host, auth, JSON.parse(o.body).model]);
+    return host.includes('google') ? new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n')
+      : new Response('{"error":{"message":"The shared free limit is used up for today."}}', { status: 429 });
+  });
+  const models = await listModels(settings, { ollama: false });
+  assert.ok(!models.some(m => /whisper/.test(m.id)));
+  const chosen = { id: 'c:free', label: 'C', provider: 'cloud', settings };
+  const llm = await createLLM({ ...chosen, backups: backupsFor(models, chosen).sort((a, b) => b.service.localeCompare(a.service)) }, settings);
+  assert.equal(await llm.stream({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 8192, effort: 'medium' }), 'ok');
+  assert.deepEqual(asked.map(a => a.slice(1)), [[undefined, 'c:free'], ['Bearer sk-or-one', 'a/b:free'], ['Bearer gsk_two', 'openai/gpt-oss-120b'], ['Bearer AIzaThree', 'gemini-10-flash']]);
 });

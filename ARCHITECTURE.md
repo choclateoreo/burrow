@@ -92,9 +92,9 @@ characters is cut and the model is told to search instead.
 ## Contract: core.js
 
 ```js
-EFFORT = { low:{steps:8,maxTokens:1024,verify:0,fixRounds:0},
-           medium:{steps:20,maxTokens:2048,verify:0,fixRounds:1},
-           high:{steps:40,maxTokens:4096,verify:1,fixRounds:2},
+EFFORT = { low:{steps:8,maxTokens:4096,verify:0,fixRounds:0},
+           medium:{steps:20,maxTokens:8192,verify:0,fixRounds:1},
+           high:{steps:40,maxTokens:8192,verify:1,fixRounds:2},
            max:{steps:80,maxTokens:8192,verify:2,fixRounds:3} }
 runAgent({llm, fs, messages, effort, mode, skills, signal, confirm, onEvent, role?, isSubagent?, reviewOnly?})
   -> {text, changed:string[], incomplete?}

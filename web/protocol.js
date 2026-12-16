@@ -68,7 +68,7 @@ const SWALLOWED = new RegExp(`</tool>[\\s\\S]*?^[ \\t]*<tool name="(?:${Object.k
 
 // A block ends at the first </tool> that leaves every parameter closed.
 function parseBlock(text, from, params) {
-  let error = 'the call was cut off before </tool>; send it again, in smaller pieces if it is long';
+  let error = 'the call was cut off before </tool>; if the file is long, write a short working version first, then add the rest with edit_file';
   for (let end = text.indexOf('</tool>', from); end >= 0; end = text.indexOf('</tool>', end + 7)) {
     const parsed = parseArgs(text.slice(from, end), params);
     if (parsed.args && SWALLOWED.test(text.slice(from, end))) {

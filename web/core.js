@@ -5,12 +5,13 @@ import { runTool, availableTools } from './tools.js';
 export { MODES } from './tools.js';
 export { BUILTIN_SKILLS, parseSkill } from './skills.js';
 
+// maxTokens: a ceiling, not a target; it must hold a whole file, because a cut-off file has to be written again.
 // verify: how many times the agent must re-check its own changes before it may finish.
 // fixRounds: how many review-and-fix rounds a workflow gets.
 export const EFFORT = {
-  low: { steps: 8, maxTokens: 1024, verify: 0, fixRounds: 0 },
-  medium: { steps: 20, maxTokens: 2048, verify: 0, fixRounds: 1 },
-  high: { steps: 40, maxTokens: 4096, verify: 1, fixRounds: 2 },
+  low: { steps: 8, maxTokens: 4096, verify: 0, fixRounds: 0 },
+  medium: { steps: 20, maxTokens: 8192, verify: 0, fixRounds: 1 },
+  high: { steps: 40, maxTokens: 8192, verify: 1, fixRounds: 2 },
   max: { steps: 80, maxTokens: 8192, verify: 2, fixRounds: 3 },
 };
 
@@ -137,6 +138,9 @@ export async function runAgent(options) {
       failures = ok ? 0 : failures + 1;
       onEvent({ type: 'result', id, ok, text: output });
       results.push(`<result tool="${call.name}">\n${output}\n</result>`);
+    }
+    if (error) {
+      onEvent({ type: 'notice', text: cut ? 'The reply was too long and got cut off. Trying again in smaller pieces.' : 'The model made a mistake in a tool call. Trying again.' });
     }
     if (error) { failures++; results.push(`<result tool="error">\n${error}\n</result>`); }
     messages.push({ role: 'user', content: results.join('\n') });

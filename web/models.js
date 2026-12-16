@@ -1,6 +1,6 @@
 // The model picker: lists what is available, remembers the choice, loads on demand.
 import { el } from './render.js';
-import { listModels, createLLM } from './providers.js';
+import { listModels, createLLM, nextBest } from './providers.js';
 import { abortable } from './workspace.js';
 import { getSettings, load, save } from './dialogs.js';
 
@@ -47,7 +47,7 @@ export function modelPicker(setStatus) {
     const model = models.find(m => keyOf(m) === key) ?? selected();
     if (!model) throw new Error('There is no model to use yet. Open Settings to add an API key or connect Ollama.');
     if (model.provider === 'browser' && loadedKey !== keyOf(model)) report(`Loading ${model.label}`);
-    const llm = await abortable(createLLM(model, getSettings(), report, signal), signal);
+    const llm = await abortable(createLLM({ ...model, others: nextBest(models, model) }, getSettings(), report, signal), signal);
     if (model.provider === 'browser') { loadedKey = keyOf(model); changed(); }
     return llm;
   }

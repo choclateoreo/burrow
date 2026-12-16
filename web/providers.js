@@ -186,27 +186,50 @@ async function apiFetch(s, path, options = {}) {
 // Seconds to wait after each "too many requests". Long jobs pass the per-minute cap easily.
 const WAITS = [20, 30, 45, 60];
 
-async function patientFetch(s, path, options, signal, onNotice) {
-  for (const seconds of s.waits ?? WAITS) {
-    try { return await apiFetch(s, path, options); } catch (e) {
+async function patientFetch(s, path, body, spare, signal, onNotice) {
+  const waits = [...(s.waits ?? WAITS)];
+  for (;;) {
+    try { return await apiFetch(s, path, postJson(body, signal)); } catch (e) {
       if (!e.rateLimited) throw e;
+      // "Too many requests" is our relay counting the visitor, so another model would not help there.
+      if (spare.length && !/too many requests/i.test(e.message)) {
+        const next = spare.shift();
+        onNotice?.(`${body.model.replace(/:free$/, '')} is too busy. Switching to ${next.replace(/:free$/, '')}.`);
+        body.model = next;
+        continue;
+      }
+      if (!waits.length) throw e;
+      const seconds = waits.shift();
       onNotice?.(`Too many requests for the free service. Waiting ${seconds} seconds, then carrying on.`);
       await abortable(new Promise(done => setTimeout(done, seconds * 1000)), signal);
     }
   }
-  return apiFetch(s, path, options);
+}
+
+// Strongest free coders first. shortcut: a fixed order, update it as free models come and go.
+const RANK = ['meta/muse-ember', 'nvidia/nemotron-3-ultra', 'z-ai/glm', 'google/gemma-4-31b', 'nvidia/nemotron-3.5-super', 'google/gemma-4-26b'];
+const rank = m => (RANK.findIndex(name => m.id.startsWith(name)) + 1) || RANK.length + 1;
+
+// The cloud models to move to, best first, when one is too busy. Each must hold as long a conversation.
+export function nextBest(models, chosen) {
+  const needed = Math.min(chosen.contextTokens || 32768, 100000);
+  return models.filter(m => m.provider === 'cloud' && m.id !== chosen.id && (m.contextTokens || 0) >= needed)
+    .sort((a, b) => rank(a) - rank(b)).slice(0, 3).map(m => m.id);
 }
 
 function apiLLM(model, s) {
   if (!s.apiKey && isOpenRouter(s.apiUrl)) throw new Error('Add your OpenRouter API key in settings first.');
   let standIn = ''; // the model answering in place of the chosen one, if any
+  let current = model.id; // moves on when a cloud model is too busy, and stays there for this job
   return {
     // The relay refuses bodies over 400,000 characters (MAX_BODY), so stay well under that at 3 characters per token.
     contextTokens: Math.min(model.contextTokens || 32768, model.provider === 'cloud' ? 100000 : Infinity),
     async stream({ messages, maxTokens, effort, signal, onDelta, onFinish, onNotice }) {
-      const body = { model: model.id, messages, stream: true, max_tokens: maxTokens };
+      const body = { model: current, messages, stream: true, max_tokens: maxTokens };
       if (model.provider === 'cloud' || isOpenRouter(s.apiUrl)) body.reasoning = { effort: effort === 'max' ? 'high' : effort };
-      const res = await patientFetch(s, '/chat/completions', postJson(body, signal), signal, onNotice);
+      const spare = (model.others ?? []).filter(id => id !== current);
+      const res = await patientFetch(s, '/chat/completions', body, spare, signal, onNotice);
+      current = body.model;
       let text = '', finish;
       for await (const line of readLines(res.body)) {
         if (!line.startsWith('data:')) continue; // SSE comments are keep-alives
@@ -216,8 +239,8 @@ function apiLLM(model, s) {
         if (chunk.error) throw new Error(`API: ${chunk.error.message || chunk.error}`);
         if (model.provider === 'cloud' && chunk.model) {
           // Names may gain a date, as in google/gemma-4-31b-it-20260402:free.
-          const now = chunk.model.startsWith(model.id.replace(/:free$/, '')) ? '' : chunk.model.replace(/:free$/, '');
-          if (now && now !== standIn) onNotice?.(`${model.label} is busy right now, so ${now} is answering instead.`);
+          const now = chunk.model.startsWith(current.replace(/:free$/, '')) ? '' : chunk.model.replace(/:free$/, '');
+          if (now && now !== standIn) onNotice?.(`${current === model.id ? model.label : current.replace(/:free$/, '')} is busy right now, so ${now} is answering instead.`);
           standIn = now;
         }
         const delta = chunk.choices?.[0]?.delta?.content;

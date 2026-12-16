@@ -105,6 +105,12 @@ find and they look again, until all four approve. It also stops when you press E
 if two rounds in a row change no files. Use **Allow edits** to let it run without asking. It makes many
 model requests, so free cloud models may hit their limits.
 
+## Busy models
+
+If a free cloud model is too busy, Burrow moves to the next best one and says so. If the limit is on
+you rather than the model, it waits and carries on. When the free allowance for the day is used up,
+every cloud model refuses until it resets.
+
 ## Commands
 
 Type `/` above the message box to see them all: `/help`, `/workflow <task>`, `/clear` (new

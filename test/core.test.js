@@ -4,7 +4,7 @@ import { parseToolCalls, stripThinking, cutInventedResults } from '../web/protoc
 import { runAgent, compact, fitContext, parseSkill, BUILTIN_SKILLS } from '../web/core.js';
 import { runWorkflow, parsePlan, approved } from '../web/workflow.js';
 import { runPanel } from '../web/persist.js';
-import { readLines, createLLM } from '../web/providers.js';
+import { readLines, createLLM, nextBest } from '../web/providers.js';
 import { normalizePath, abortable, folderWorkspace } from '../web/workspace.js';
 
 const call = (name, args = {}) =>
@@ -268,4 +268,25 @@ test('a model that only says it is making a file is asked once more', async () =
   const twice = setup(['I will create a.html.', 'I will create a.html.']);
   await runAgent(twice.args);
   assert.equal(twice.seen.length, 2);
+});
+
+test('a busy cloud model is swapped for the next best one', async () => {
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, o) => {
+    asked.push(JSON.parse(o.body).model);
+    return asked.length === 1 ? new Response('{"error":{"message":"This free model is busy"}}', { status: 429 })
+      : new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n');
+  };
+  try {
+    const llm = await createLLM({ id: 'a:free', label: 'A', provider: 'cloud', contextTokens: 32000, others: ['b:free'] }, { waits: [] });
+    const notices = [];
+    assert.equal(await llm.stream({ messages: [], onNotice: n => notices.push(n) }), 'ok');
+    await llm.stream({ messages: [] });
+    assert.deepEqual(asked, ['a:free', 'b:free', 'b:free']);
+    assert.match(notices[0], /a is too busy\. Switching to b\./);
+  } finally { globalThis.fetch = realFetch; }
+  const m = (id, contextTokens) => ({ id, contextTokens, provider: 'cloud' });
+  const list = [m('me:free', 64000), m('tiny/x:free', 8000), m('other/y:free', 200000), m('meta/muse-ember-1.1:free', 200000)];
+  assert.deepEqual(nextBest(list, list[0]), ['meta/muse-ember-1.1:free', 'other/y:free']);
 });

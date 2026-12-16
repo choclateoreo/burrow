@@ -62,6 +62,7 @@ export function settingsDialog(onSave) {
   });
   $('settings-cancel').onclick = () => dialog.close();
   $('open-settings').onclick = open;
+  $('open-account').onclick = () => { open(); $('account').open = true; $('account-name').focus(); };
   for (const button of document.querySelectorAll('[data-settings]')) button.onclick = open;
 }
 

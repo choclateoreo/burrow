@@ -26,6 +26,7 @@
       <a id="download" class="row" target="_blank" rel="noopener" hidden>Get the app</a>
       <button id="open-skills" type="button" class="row">Skills</button>
       <button id="open-settings" type="button" class="row">Settings</button>
+      <button id="open-account" type="button" class="row">Log in</button>
     </div>
   </nav>
   <div id="shade" hidden></div>
@@ -127,7 +128,7 @@
     <label>API address<input id="apiUrl" type="url" required></label>
     <label>API keys, separated by commas (OpenRouter, Groq, Gemini, Cerebras, Hugging Face)<input id="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
     <p class="note">The key stays in this browser. It is sent only to the API address above.</p>
-    <details>
+    <details id="account">
       <summary>Account: use your keys on other devices</summary>
       <p class="note">Your keys are encrypted here before they are sent. Do not use your real name or a password from another site. A forgotten password cannot be reset.</p>
       <label>Account name<input id="account-name" autocomplete="username" autocapitalize="none" spellcheck="false"></label>

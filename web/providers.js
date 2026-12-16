@@ -305,7 +305,7 @@ function apiLLM(model, s) {
         if (data === '[DONE]') { finish ??= 'stop'; break; }
         const chunk = JSON.parse(data);
         if (chunk.error) throw new Error(`API: ${chunk.error.message || chunk.error}`);
-        if (target.s.relay && chunk.model) {
+        if (target.s.relay && chunk.model && !current.startsWith('burrow/')) { // burrow/ names are ours, not a model's
           // Names may gain a date, as in google/gemma-4-31b-it-20260402:free.
           const now = chunk.model.startsWith(current.replace(/:free$/, '')) ? '' : chunk.model.replace(/:free$/, '');
           if (now && now !== standIn) onNotice?.(`${current === model.id ? model.label : current.replace(/:free$/, '')} is busy right now, so ${now} is answering instead.`);

@@ -7,6 +7,8 @@ const FREE = /^[\w.-]+\/[\w.-]+:free$/;
 const BACKUPS = ['meta/muse-ember-1.1:free', 'nvidia/nemotron-3-ultra-550b-a55b:free'];
 // The owner's Groq key, if set, answers when OpenRouter cannot. Its free plan holds only a little text a minute.
 const GROQ = { url: 'https://api.groq.com/openai/v1/chat/completions', model: 'openai/gpt-oss-120b', maxChars: 15_000, maxTokens: 2000 };
+// Listed in the model menu when there is a Groq key. context_length keeps the app's requests under maxChars.
+const SHARED = { id: 'burrow/shared:free', name: 'Burrow (shared, nothing to set up)', context_length: 6000 };
 const MAX_BODY = 400_000;
 const MAX_TOKENS = 8192;
 const PER_MINUTE = 15;
@@ -89,6 +91,7 @@ export async function models(request) {
   const { data } = await res.json();
   const free = data.filter(m => FREE.test(m.id) && m.architecture?.output_modalities?.includes('text') !== false)
     .map(m => ({ id: m.id, name: m.name, context_length: m.context_length }));
+  if (process.env.GROQ_API_KEY) free.push(SHARED);
   return reply(200, JSON.stringify({ data: free }), origin, { 'Cache-Control': 'public, s-maxage=600' });
 }
 
@@ -106,6 +109,11 @@ export async function chat(request) {
     body = cleanRequest(JSON.parse(text));
   } catch (e) {
     return fail(400, e instanceof SyntaxError ? 'Not valid JSON.' : e.message, origin);
+  }
+  if (body.models[0] === SHARED.id) {
+    const shared = await askGroq(body, request.signal);
+    return shared ? reply(200, shared.body, origin, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
+      : fail(429, 'The shared Burrow model is busy, full for today, or this chat is too long for it. Choose another model.', origin);
   }
   let res;
   try {

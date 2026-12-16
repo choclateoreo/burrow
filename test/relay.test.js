@@ -74,3 +74,16 @@ test('the Groq key answers when OpenRouter cannot, and stays on the server', asy
   const long = [{ role: 'user', content: 'x'.repeat(20_000) }];
   assert.equal((await chat(post({ model: 'a/b:free', messages: long }, { 'x-real-ip': '21' }))).status, 429);
 });
+
+test('the shared model is listed only with a Groq key, and goes straight to Groq', async t => {
+  process.env.OPENROUTER_API_KEY = 'placeholder';
+  const upstream = t.mock.method(globalThis, 'fetch', async url => url.endsWith('/models')
+    ? Response.json({ data: [] }) : new Response('data: [DONE]\n\n'));
+  const listed = async () => (await (await models(new Request('https://relay.test/'))).json()).data.map(m => m.id);
+  assert.deepEqual(await listed(), []);
+  process.env.GROQ_API_KEY = 'groq-placeholder';
+  t.after(() => delete process.env.GROQ_API_KEY);
+  assert.deepEqual(await listed(), ['burrow/shared:free']);
+  assert.equal((await chat(post({ model: 'burrow/shared:free', messages }, { 'x-real-ip': '30' }))).status, 200);
+  assert.match(upstream.mock.calls.at(-1).arguments[0], /groq/);
+});

@@ -293,7 +293,21 @@ function apiLLM(model, s) {
   return {
     // The relay refuses bodies over 400,000 characters (MAX_BODY), so stay well under that at 3 characters per token.
     contextTokens: Math.min(model.contextTokens || 32768, model.provider === 'cloud' ? 100000 : Infinity),
-    async stream({ messages, maxTokens, effort, signal, onDelta, onFinish, onNotice }) {
+    // Some models (gpt-oss) answer with their own kind of tool call, which the service rejects. Ask again, saying how.
+    async stream(options) {
+      let { messages } = options, shown = false;
+      for (let tries = 0; ; tries++) {
+        try {
+          return await once({ ...options, messages, onDelta: t => { shown = true; options.onDelta?.(t); } });
+        } catch (e) {
+          if (shown || tries >= 2 || !/called a tool|tool_use_failed|Tool choice is none/i.test(e.message)) throw e;
+          const last = messages.at(-1);
+          messages = [...messages.slice(0, -1), { ...last, content: `${last?.content}\n\n${PLAIN_TEXT}` }];
+        }
+      }
+    },
+  };
+  async function once({ messages, maxTokens, effort, signal, onDelta, onFinish, onNotice }) {
       const body = { messages, stream: true, max_tokens: maxTokens };
       target.effort = effort === 'max' ? 'high' : effort;
       const res = await patientFetch(target, body, spare, signal, onNotice);
@@ -318,9 +332,10 @@ function apiLLM(model, s) {
       if (!finish) throw new Error('The API closed the connection before the reply was finished.');
       onFinish?.(finish);
       return text;
-    },
-  };
+  }
 }
+
+const PLAIN_TEXT = '(Do not use function calling. Reply in ordinary text; write any tool block as plain text.)';
 
 // ---- WebLLM ----
 
@@ -351,7 +366,11 @@ async function startBrowserModel(model, onProgress) {
   }
   const { CreateMLCEngine } = await import('./vendor/web-llm.js');
   const engine = await CreateMLCEngine(id, { initProgressCallback: p => onProgress(p.text) },
-    { context_window_size: contextOf(model) });
+    { context_window_size: contextOf(model) }).catch(e => {
+    if (!/failed to fetch|networkerror|load failed/i.test(String(e?.message ?? e))) throw e;
+    throw new Error('Could not download this model. This network may block huggingface.co or raw.githubusercontent.com. '
+      + 'Try another network, or choose a cloud model.', { cause: e });
+  });
   loaded = { id: model.id, engine };
   return engine;
 }

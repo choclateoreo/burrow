@@ -343,3 +343,13 @@ test('each key goes only to its own service, and the next service takes over at 
   assert.equal(await llm.stream({ messages: [{ role: 'user', content: 'hi' }], maxTokens: 8192, effort: 'medium' }), 'ok');
   assert.deepEqual(asked.map(a => a.slice(1)), [[undefined, 'c:free'], ['Bearer sk-or-one', 'a/b:free'], ['Bearer gsk_two', 'openai/gpt-oss-120b'], ['Bearer AIzaThree', 'gemini-10-flash']]);
 });
+
+test('a rejected native tool call is asked again in plain text', async t => {
+  let calls = 0;
+  const fetched = t.mock.method(globalThis, 'fetch', async () => new Response(++calls === 1
+    ? 'data: {"error":{"message":"Tool choice is none, but model called a tool"}}\n'
+    : 'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n'));
+  const llm = await createLLM({ id: 'm', provider: 'api' }, { apiUrl: 'http://x' });
+  assert.equal(await llm.stream({ messages: [{ role: 'user', content: 'go' }] }), 'ok');
+  assert.match(JSON.parse(fetched.mock.calls[1].arguments[1].body).messages[0].content, /function calling/);
+});

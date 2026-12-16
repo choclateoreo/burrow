@@ -1,0 +1,269 @@
+// Model backends: the shared cloud relay, WebLLM in the browser, a local Ollama server, or any OpenAI-compatible API.
+import { CLOUD_URL } from './config.js';
+
+const DEFAULTS = { ollamaUrl: 'http://localhost:11434', apiUrl: 'https://openrouter.ai/api/v1', apiKey: '' };
+
+// `f16` builds are smaller but need the shader-f16 GPU feature; `f32` runs everywhere.
+export const BROWSER_MODELS = [
+  { name: 'Qwen2.5-Coder-0.5B', note: 'tiny', size: 945e6 },
+  { name: 'Qwen2.5-Coder-1.5B', note: 'small', size: 1630e6 },
+  { name: 'Qwen2.5-Coder-7B', note: 'best in browser, needs a strong GPU', size: 5107e6 },
+].map(({ name, note, size }) => ({
+  id: `${name}-Instruct-q4f16_1-MLC`,
+  fallbackId: `${name}-Instruct-q4f32_1-MLC`,
+  label: `${name} (${note})`,
+  provider: 'browser',
+  size, // GPU memory needed, in bytes
+}));
+
+const withDefaults = settings => {
+  const s = { ...DEFAULTS };
+  for (const key of Object.keys(DEFAULTS)) if (settings?.[key]) s[key] = settings[key].trim();
+  s.ollamaUrl = s.ollamaUrl.replace(/\/+$/, '');
+  s.apiUrl = s.apiUrl.replace(/\/+$/, '');
+  return s;
+};
+// The relay speaks the same protocol as an API, but must never be sent the visitor's own key.
+const cloud = s => ({ ...s, apiUrl: CLOUD_URL, apiKey: '' });
+const isOpenRouter = url => /^https:\/\/openrouter\.ai(\/|$)/.test(url);
+
+// Resolves even when a server is down. The returned array carries
+// `errors: {cloud?, ollama?, api?}` so the interface can explain what is missing.
+export async function listModels(settings) {
+  const s = withDefaults(settings);
+  const errors = {};
+  const attempt = (name, promise) => promise.catch(e => { errors[name] = e.message; return []; });
+  // Without a key OpenRouter is unusable, so do not contact it.
+  const wantApi = s.apiKey || !isOpenRouter(s.apiUrl);
+  const [shared, ollama, api] = await Promise.all([
+    CLOUD_URL ? attempt('cloud', listApi(cloud(s), 'cloud')) : [],
+    attempt('ollama', listOllama(s)),
+    wantApi ? attempt('api', listApi(s)) : [],
+  ]);
+  const browser = BROWSER_MODELS.map(({ fallbackId, ...model }) => model);
+  return Object.assign([...shared, ...browser, ...ollama, ...api], { errors });
+}
+
+async function listOllama(s) {
+  const res = await ollamaFetch(s, '/api/tags', { signal: AbortSignal.timeout(5000) });
+  const { models = [] } = await res.json();
+  return models.map(m => ({ id: m.name, label: m.name, provider: 'ollama', size: m.size }));
+}
+
+async function listApi(s, provider = 'api') {
+  const res = await apiFetch(s, '/models', { signal: AbortSignal.timeout(15000) });
+  let { data = [] } = await res.json();
+  if (isOpenRouter(s.apiUrl)) data = data.filter(m => m.id.endsWith(':free'));
+  // Coding models first, because the first one is the default.
+  data.sort((a, b) => /cod(e|er|ing)/i.test(b.id) - /cod(e|er|ing)/i.test(a.id));
+  return data.map(m => ({ id: m.id, label: m.name || m.id, provider, contextTokens: m.context_length }));
+}
+
+export async function createLLM(model, settings, onProgress = () => {}, signal) {
+  const s = withDefaults(settings);
+  if (model.provider === 'browser') return browserLLM(model, onProgress);
+  if (model.provider === 'ollama') return ollamaLLM(model, s, signal);
+  if (model.provider === 'api') return apiLLM(model, s);
+  if (model.provider === 'cloud') return apiLLM(model, cloud(s));
+  throw new Error(`Unknown model provider: ${model.provider}`);
+}
+
+// ---- Streaming helpers ----
+
+// Yields complete lines; one line, or one UTF-8 character, may arrive split across chunks.
+export async function* readLines(body) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) if (line.trim()) yield line.trim();
+      if (done) break;
+    }
+    if (buffer.trim()) yield buffer.trim();
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
+const isAbort = e => e?.name === 'AbortError';
+
+async function errorDetail(res) {
+  const text = await res.text().catch(() => '');
+  try {
+    const { error } = JSON.parse(text);
+    return error?.message || error || text;
+  } catch {
+    return text.slice(0, 300);
+  }
+}
+
+// ---- Ollama ----
+
+export function ollamaHelp(url, origin = globalThis.location?.origin) {
+  let help = `Cannot reach Ollama at ${url}. Install it from ollama.com and make sure it is running.`;
+  // Ollama already accepts localhost and desktop-app origins; any other page must be allowed by name.
+  if (origin?.startsWith('http') && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    help += ` Because this page is hosted at ${origin}, also set the environment variable OLLAMA_ORIGINS=${origin}, `
+      + 'restart Ollama, and allow local network access if the browser asks.';
+  }
+  return help;
+}
+
+async function ollamaFetch(s, path, options) {
+  let res;
+  try {
+    res = await fetch(s.ollamaUrl + path, options);
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    throw new Error(ollamaHelp(s.ollamaUrl));
+  }
+  if (res.ok) return res;
+  if (res.status === 403) throw new Error(`Ollama refused this page. ${ollamaHelp(s.ollamaUrl)}`);
+  throw new Error(`Ollama error ${res.status}: ${await errorDetail(res)}`);
+}
+
+const postJson = (body, signal) => ({
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+});
+
+async function ollamaLLM(model, s, loadSignal) {
+  const show = await (await ollamaFetch(s, '/api/show', postJson({ model: model.id }, loadSignal))).json();
+  const key = Object.keys(show.model_info ?? {}).find(k => k.endsWith('.context_length'));
+  // Memory use grows with num_ctx, so do not ask for a model's full 128k+ window.
+  const contextTokens = Math.min(show.model_info?.[key] ?? 8192, 16384);
+  const canThink = show.capabilities?.includes('thinking');
+  return {
+    contextTokens,
+    async stream({ messages, maxTokens, effort, signal, onDelta, onFinish }) {
+      const body = {
+        model: model.id, messages, stream: true, options: { num_ctx: contextTokens, num_predict: maxTokens },
+      };
+      if (canThink) body.think = effort === 'high' || effort === 'max'; // thinking spends the same token budget
+      const res = await ollamaFetch(s, '/api/chat', postJson(body, signal));
+      let text = '';
+      for await (const line of readLines(res.body)) {
+        const chunk = JSON.parse(line);
+        if (chunk.error) throw new Error(`Ollama: ${chunk.error}`);
+        const delta = chunk.message?.content;
+        if (delta) { text += delta; onDelta?.(delta); }
+        if (chunk.done) { onFinish?.(chunk.done_reason); return text; }
+      }
+      throw new Error('Ollama closed the connection before the reply was finished.');
+    },
+  };
+}
+
+// ---- OpenAI-compatible API ----
+
+async function apiFetch(s, path, options = {}) {
+  const headers = { ...options.headers };
+  if (s.apiKey) headers.Authorization = `Bearer ${s.apiKey}`;
+  let res;
+  try {
+    res = await fetch(s.apiUrl + path, { ...options, headers });
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    throw new Error(`Cannot reach ${s.apiUrl}. Check the address and your connection; the server must also allow requests from web pages (CORS).`);
+  }
+  if (res.ok) return res;
+  if (res.status === 401) throw new Error('The API rejected the key. Check it in settings.');
+  if (res.status === 429) {
+    throw new Error(`Rate limit: ${await errorDetail(res) || 'wait a little or choose another model'}`);
+  }
+  throw new Error(`API error ${res.status}: ${await errorDetail(res)}`);
+}
+
+function apiLLM(model, s) {
+  if (!s.apiKey && isOpenRouter(s.apiUrl)) throw new Error('Add your OpenRouter API key in settings first.');
+  return {
+    // The relay refuses bodies over 400,000 characters (MAX_BODY), so stay well under that at 3 characters per token.
+    contextTokens: Math.min(model.contextTokens || 32768, model.provider === 'cloud' ? 100000 : Infinity),
+    async stream({ messages, maxTokens, effort, signal, onDelta, onFinish }) {
+      const body = { model: model.id, messages, stream: true, max_tokens: maxTokens };
+      if (model.provider === 'cloud' || isOpenRouter(s.apiUrl)) body.reasoning = { effort: effort === 'max' ? 'high' : effort };
+      const res = await apiFetch(s, '/chat/completions', postJson(body, signal));
+      let text = '', finish;
+      for await (const line of readLines(res.body)) {
+        if (!line.startsWith('data:')) continue; // SSE comments are keep-alives
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') { finish ??= 'stop'; break; }
+        const chunk = JSON.parse(data);
+        if (chunk.error) throw new Error(`API: ${chunk.error.message || chunk.error}`);
+        const delta = chunk.choices?.[0]?.delta?.content;
+        if (delta) { text += delta; onDelta?.(delta); }
+        finish = chunk.choices?.[0]?.finish_reason || finish;
+      }
+      if (!finish) throw new Error('The API closed the connection before the reply was finished.');
+      onFinish?.(finish);
+      return text;
+    },
+  };
+}
+
+// ---- WebLLM ----
+
+const BROWSER_CONTEXT = 8192;
+let loaded = null; // { id, engine }: only one model fits in GPU memory at a time
+let loading = null; // { id, promise }: a load in progress, shared by everyone who asks for that model
+
+async function loadBrowserModel(model, onProgress) {
+  while (loading && loading.id !== model.id) await loading.promise.catch(() => {});
+  if (loading) return loading.promise;
+  if (loaded?.id === model.id) return loaded.engine;
+  loading = { id: model.id, promise: startBrowserModel(model, onProgress).finally(() => { loading = null; }) };
+  return loading.promise;
+}
+
+async function startBrowserModel(model, onProgress) {
+  const adapter = await globalThis.navigator?.gpu?.requestAdapter();
+  if (!adapter) {
+    throw new Error('This browser has no WebGPU support. Use a recent Chrome, Edge or Safari, or pick an Ollama or API model.');
+  }
+  const entry = BROWSER_MODELS.find(m => m.id === model.id);
+  const id = entry && !adapter.features.has('shader-f16') ? entry.fallbackId : model.id;
+  if (loaded) {
+    const old = loaded.engine;
+    loaded = null;
+    await old.unload();
+  }
+  const { CreateMLCEngine } = await import('./vendor/web-llm.js');
+  const engine = await CreateMLCEngine(id, { initProgressCallback: p => onProgress(p.text) },
+    { context_window_size: BROWSER_CONTEXT });
+  loaded = { id: model.id, engine };
+  return engine;
+}
+
+async function browserLLM(model, onProgress) {
+  await loadBrowserModel(model, onProgress);
+  return {
+    contextTokens: BROWSER_CONTEXT,
+    async stream({ messages, maxTokens, signal, onDelta, onFinish }) {
+      signal?.throwIfAborted();
+      const engine = await loadBrowserModel(model, onProgress); // reloads after a switch or a lost GPU device
+      const interrupt = () => engine.interruptGenerate();
+      signal?.addEventListener('abort', interrupt);
+      let text = '', finish;
+      try {
+        const chunks = await engine.chat.completions.create({ messages, stream: true, max_tokens: maxTokens });
+        for await (const chunk of chunks) {
+          const delta = chunk.choices[0]?.delta?.content;
+          if (delta) { text += delta; onDelta?.(delta); }
+          finish = chunk.choices[0]?.finish_reason || finish;
+        }
+      } catch (e) {
+        if (/device|GPU|disposed/i.test(String(e))) loaded = null;
+        throw e;
+      } finally {
+        signal?.removeEventListener('abort', interrupt);
+      }
+      signal?.throwIfAborted();
+      onFinish?.(finish);
+      return text;
+    },
+  };
+}

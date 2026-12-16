@@ -1,0 +1,209 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseToolCalls, stripThinking, cutInventedResults } from '../web/protocol.js';
+import { runAgent, compact, fitContext, parseSkill, BUILTIN_SKILLS } from '../web/core.js';
+import { runWorkflow, parsePlan, approved } from '../web/workflow.js';
+import { readLines, createLLM } from '../web/providers.js';
+import { normalizePath, abortable, folderWorkspace } from '../web/workspace.js';
+
+const call = (name, args = {}) =>
+  `<tool name="${name}">\n${Object.entries(args).map(([k, v]) => `<${k}>\n${v}\n</${k}>`).join('\n')}\n</tool>`;
+
+function setup(replies, files = {}, options = {}) {
+  const store = new Map(Object.entries(files));
+  const events = [], seen = [];
+  const fs = {
+    list: async () => [...store.keys()],
+    read: async p => { if (!store.has(p)) throw new Error('No such file'); return store.get(p); },
+    write: async (p, t) => void store.set(p, t),
+    remove: async p => void store.delete(p),
+    run: async c => `ran ${c}`, runLabel: 'sh',
+  };
+  const llm = { contextTokens: 16000, stream: async o => { seen.push(o); return replies.shift() ?? 'Finished.'; } };
+  return { store, events, seen, args: { llm, fs, effort: 'medium', mode: 'auto', confirm: async () => true,
+    messages: [{ role: 'user', content: 'do it' }], onEvent: e => events.push(e), ...options } };
+}
+
+test('file content may contain anything that looks like the protocol', () => {
+  const content = '<path>x</path>\n</content>\nmore </tool>\n<content>\n\nend';
+  const { calls, error } = parseToolCalls(`Sure.\n${call('write_file', { path: 'a.html', content })}`);
+  assert.equal(error, undefined);
+  assert.deepEqual(calls, [{ name: 'write_file', args: { path: 'a.html', content } }]);
+});
+
+test('several calls, prose, unknown tools and cut-off calls', () => {
+  const two = parseToolCalls(`A\n${call('read_file', { path: 'a' })}\n${call('list_files')}\nB`);
+  assert.deepEqual(two.calls.map(c => c.name), ['read_file', 'list_files']);
+  assert.match(two.prose, /^A\s+B$/);
+  assert.match(parseToolCalls('<tool name="constructor"></tool>').error, /no tool named/);
+  const cut = parseToolCalls('<tool name="write_file">\n<path>a</path>\n<content>\nhalf');
+  assert.equal(cut.calls.length, 0);
+  assert.match(cut.error, /cut off/);
+});
+
+test('calls inside reasoning are not run, invented results are dropped', () => {
+  assert.equal(stripThinking(`<think>${call('list_files')}</think>\nHi`), 'Hi');
+  assert.equal(stripThinking('<think>never closed'), '');
+  assert.equal(stripThinking('hm</thinking>\nHi'), 'Hi');
+  assert.equal(stripThinking('<thinking>a</thinking>Hi'), 'Hi');
+  const text = call('read_file', { path: 'a' });
+  assert.equal(cutInventedResults(`${text}\n<result tool="read_file">fake`), text);
+  const file = call('write_file', { path: 'a', content: '<result >\nkept' });
+  assert.equal(cutInventedResults(file), file);
+});
+
+test('a forgotten closing tag does not swallow the next call', () => {
+  const bad = '<tool name="write_file">\n<path>a</path>\n<content>\nA\n</tool>\n' + call('write_file', { path: 'b', content: 'B' });
+  const { calls, error } = parseToolCalls(bad);
+  assert.equal(calls.length, 0);
+  assert.match(error, /closing tag is missing/);
+});
+
+test('think tags inside files survive, reasoning before a call does not', () => {
+  for (const content of ['x = "<think>hi</think>"', '</think>']) {
+    const text = call('write_file', { path: 'a', content });
+    assert.equal(stripThinking(`<think>plan</think>\n${text}`), text);
+  }
+  assert.equal(stripThinking(`maybe ${call('list_files')}</think>\nHi`), 'Hi');
+});
+
+test('edits must match once and keep Windows line endings', async () => {
+  const s = setup([call('edit_file', { path: 'a', old: 'x', new: 'y' }), call('edit_file', { path: 'b', old: '1\n2', new: '1\n$&' })],
+    { a: 'x x', b: '1\r\n2\r\n3' });
+  const { changed } = await runAgent(s.args);
+  assert.equal(s.store.get('a'), 'x x');
+  assert.equal(s.store.get('b'), '1\r\n$&\r\n3');
+  assert.deepEqual(changed, ['b']);
+  assert.match(s.events.find(e => e.type === 'result').text, /more than one/);
+});
+
+test('plan mode blocks writes, ask mode obeys a denial, edits mode still confirms commands', async () => {
+  const write = call('write_file', { path: 'a', content: 'new' });
+  const plan = setup([write], {}, { mode: 'plan' });
+  await runAgent(plan.args);
+  assert.equal(plan.store.size, 0);
+  const asked = [];
+  const ask = setup([write], { a: 'old' }, { mode: 'ask', confirm: async r => { asked.push(r); return false; } });
+  await runAgent(ask.args);
+  assert.equal(ask.store.get('a'), 'old');
+  assert.deepEqual([asked[0].before, asked[0].after], ['old', 'new']);
+  const tools = [];
+  await runAgent(setup([write, call('run_command', { command: 'ls' })], {}, { mode: 'edits', confirm: async r => { tools.push(r.tool); return true; } }).args);
+  assert.deepEqual(tools, ['run_command']);
+});
+
+test('helpers ask for permission too and cannot spawn helpers', async () => {
+  const s = setup([call('agent', { task: 'write' }), call('write_file', { path: 'a', content: '1' }), call('agent', { task: 'x' })],
+    {}, { mode: 'ask', confirm: async () => false });
+  await runAgent(s.args);
+  assert.equal(s.store.size, 0);
+  assert.ok(s.events.some(e => e.agent === 'helper' && /not available/.test(e.text)));
+});
+
+test('step limit, abort and the self-check round', async () => {
+  const loop = setup(Array(50).fill(call('list_files')), {}, { effort: 'low' });
+  assert.equal((await runAgent(loop.args)).incomplete, true);
+  assert.equal(loop.seen.length, 8);
+  const stop = new AbortController();
+  const aborted = setup([call('run_command', { command: 'x' })], {}, { signal: stop.signal, mode: 'ask', confirm: async () => { stop.abort(); return false; } });
+  await assert.rejects(runAgent(aborted.args), { name: 'AbortError' });
+  const high = setup([call('write_file', { path: 'a', content: '1' }), 'Done.', 'Checked.'], {}, { effort: 'high' });
+  assert.equal((await runAgent(high.args)).text, 'Checked.');
+  assert.equal(high.seen.length, 3);
+});
+
+test('trimming keeps the system prompt, the task and the latest exchange', () => {
+  const task = { role: 'user', content: 'THE TASK' };
+  const rest = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? 'user' : 'assistant', content: `<result>${'z'.repeat(900)}${i}` }));
+  const before = JSON.stringify(rest);
+  const out = fitContext([{ role: 'system', content: 'S' }, task, ...rest], 2000, task);
+  assert.equal(out[0].content, 'S');
+  assert.ok(out.some(m => m.content === 'THE TASK'));
+  assert.ok(out.at(-1).content.endsWith('39'));
+  assert.ok(out.reduce((n, m) => n + m.content.length, 0) / 3 < 2000);
+  assert.equal(JSON.stringify(rest), before);
+});
+
+test('a long task is cut again once it is no longer the latest message', () => {
+  const task = { role: 'user', content: 'T'.repeat(17000) };
+  const out = fitContext([{ role: 'system', content: 'S'.repeat(2500) }, task, { role: 'assistant', content: 'call' }, { role: 'user', content: '<result>ok' }], 5462, task);
+  assert.ok(out.reduce((n, m) => n + m.content.length + 12, 0) / 3 <= 5462);
+  assert.ok(out[1].content.startsWith('TTT'));
+});
+
+test('a reply cut at the length limit is continued, and a broken stream is an error', async () => {
+  const s = setup([]);
+  const replies = [['1. One', 'length'], ['2. Two', 'stop']];
+  s.args.llm.stream = async ({ onFinish }) => { const [text, reason] = replies.shift(); onFinish(reason); return text; };
+  assert.equal((await runAgent(s.args)).text, '1. One\n2. Two');
+
+  const realFetch = globalThis.fetch;
+  try {
+    const llm = await createLLM({ id: 'm', provider: 'api', contextTokens: 9000 }, { apiUrl: 'http://x', apiKey: 'test' });
+    const run = async (body, reasons = []) => {
+      globalThis.fetch = async () => new Response(body);
+      return [await llm.stream({ messages: [], onFinish: r => reasons.push(r) }), ...reasons];
+    };
+    const part = finish_reason => `data: ${JSON.stringify({ choices: [{ delta: { content: 'hi' }, finish_reason }] })}\n`;
+    await assert.rejects(run(part(null)), /closed the connection/);
+    assert.deepEqual(await run(part('length')), ['hi', 'length']);
+    assert.deepEqual(await run(`${part(null)}data: [DONE]\n`), ['hi', 'stop']);
+  } finally { globalThis.fetch = realFetch; }
+  const cloud = await createLLM({ id: 'm', provider: 'cloud', contextTokens: 256000 }, {});
+  assert.equal(cloud.contextTokens, 100000);
+});
+
+test('stop frees the caller and blocks an edit that was being approved', async () => {
+  const stop = new AbortController();
+  const waiting = abortable(new Promise(() => {}), stop.signal);
+  stop.abort();
+  await assert.rejects(waiting, { name: 'AbortError' });
+  const late = new AbortController();
+  const s = setup([call('write_file', { path: 'a', content: '1' })], {}, { mode: 'ask', signal: late.signal, confirm: async () => { late.abort(); return true; } });
+  await assert.rejects(runAgent(s.args), { name: 'AbortError' });
+  assert.equal(s.store.size, 0);
+});
+
+test('a folder file that is not UTF-8 cannot be read or replaced', async () => {
+  const root = { getFileHandle: async () => ({ getFile: async () => new Blob([Uint8Array.of(0x61, 0xe9)]) }) };
+  const folder = folderWorkspace(root);
+  await assert.rejects(folder.read('a'), /Not a UTF-8/);
+  const s = setup([call('write_file', { path: 'a', content: '1' })]);
+  s.args.fs.read = folder.read;
+  await runAgent(s.args);
+  assert.equal(s.store.size, 0);
+});
+
+test('workflow plans, works, reviews and fixes', async () => {
+  const s = setup(['1. Write a\n2. Test a', call('write_file', { path: 'a', content: '1' }), 'Wrote a.', 'Tested.',
+    'PROBLEMS:\n- a is wrong', 'Fixed.', 'APPROVED'], {}, { task: 'make a' });
+  const result = await runWorkflow(s.args);
+  assert.match(result.text, /approved/);
+  assert.match(result.text, /Wrote a\. \[Files written: a\][\s\S]*Tested\. \[No file was written/);
+  assert.deepEqual(result.changed, ['a']);
+  const last = s.events.filter(e => e.type === 'plan').at(-1).steps;
+  assert.deepEqual(last.map(x => x.status), ['done', 'done', 'done', 'done']);
+  const odd = setup(['no idea', 'still none', 'ok', 'APPROVED'], {}, { task: 'T' });
+  assert.equal((await runWorkflow(odd.args)).incomplete, false);
+  assert.deepEqual(parsePlan('Plan:\n**1. One**\nStep 2: Two'), ['One', 'Two']);
+  assert.equal(approved('NOT APPROVED'), false);
+});
+
+test('compact, skills, paths and split network chunks', async () => {
+  await assert.rejects(compact({ ...setup(['']).args }));
+  assert.equal(parseSkill('---\r\nname: "a-b"\r\ndescription: d\r\n---\r\nBody').name, 'a-b');
+  for (const bad of ['x', '---\nname: A B\ndescription: d\n---\nx', '---\nname: a\n---\nx']) assert.throws(() => parseSkill(bad));
+  assert.ok(BUILTIN_SKILLS.every(s => s.name && s.description && s.body));
+  assert.equal(normalizePath('.\\a\\b'), 'a/b');
+  for (const bad of ['../a', '/a', 'C:\\a', 'a/../../b', '']) assert.throws(() => normalizePath(bad));
+  const bytes = new TextEncoder().encode('{"a":"é"}\n{"b":1}');
+  const body = new ReadableStream({ start(c) { for (const b of bytes) c.enqueue(Uint8Array.of(b)); c.close(); } });
+  assert.deepEqual(await Array.fromAsync(readLines(body)), ['{"a":"é"}', '{"b":1}']);
+});
+
+test('a single value without its inner tag is accepted, and errors show the right form', () => {
+  const bare = name => parseToolCalls(`<tool name="${name}">\nnode --test a.mjs\n</tool>`);
+  assert.deepEqual(bare('run_command').calls, [{ name: 'run_command', args: { command: 'node --test a.mjs' } }]);
+  assert.match(bare('write_file').error, /<path>[\s\S]*<content>/);
+  assert.match(parseToolCalls('<tool name="read_file">\n<file>a</file>\n</tool>').error, /missing <path>/);
+});

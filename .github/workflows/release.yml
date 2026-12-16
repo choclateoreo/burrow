@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: windows-latest, script: dist:win, files: 'desktop/dist/Burrow-Setup.exe' }
+          - { os: macos-latest, script: dist:mac, files: "desktop/dist/Burrow-mac-*.dmg\ndesktop/dist/Burrow-mac-*.zip" }
+          - { os: ubuntu-latest, script: dist:linux, files: "desktop/dist/Burrow-linux.AppImage\ndesktop/dist/Burrow-linux.deb" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm ci
+        working-directory: desktop
+      - run: npm test
+      - run: npm run ${{ matrix.script }} -- -c.extraMetadata.version="${GITHUB_REF_NAME#v}"
+        working-directory: desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: burrow-${{ matrix.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    needs: build # runs only if every platform built
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - run: ls -l files
+      - run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

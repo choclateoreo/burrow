@@ -1,0 +1,104 @@
+// Lets visitors use free OpenRouter models without seeing the owner's key.
+// The key lives only in the server's OPENROUTER_API_KEY variable.
+const UPSTREAM = 'https://openrouter.ai/api/v1';
+const MAX_BODY = 400_000;
+const MAX_TOKENS = 8192;
+const PER_MINUTE = 15;
+
+const allowedOrigins = () => ['app://burrow', ...(process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean)];
+
+// Returns the origin to allow, or null. Same-site requests may carry no Origin header.
+function checkOrigin(request) {
+  const origin = request.headers.get('origin');
+  if (!origin || origin === new URL(request.url).origin) return origin ?? '';
+  return allowedOrigins().includes(origin) ? origin : null;
+}
+
+function reply(status, body, origin, headers = {}) {
+  return new Response(typeof body === 'string' ? JSON.stringify({ error: { message: body } }) : body, {
+    status,
+    headers: {
+      'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Origin',
+      ...(origin ? { 'Access-Control-Allow-Origin': origin } : {}), ...headers,
+    },
+  });
+}
+
+// shortcut: counts per server instance, move to a shared store if one visitor keeps using up the daily quota.
+const visits = new Map();
+function tooMany(ip, now = Date.now()) {
+  if (visits.size > 5000) visits.clear();
+  const recent = (visits.get(ip) ?? []).filter(t => now - t < 60_000);
+  recent.push(now);
+  visits.set(ip, recent);
+  return recent.length > PER_MINUTE;
+}
+
+const isText = m => m && ['system', 'user', 'assistant'].includes(m.role) && typeof m.content === 'string';
+
+// Only known fields are passed on, so nobody can use the key for paid models or extras.
+export function cleanRequest(input) {
+  if (typeof input?.model !== 'string' || !/^[\w.-]+\/[\w.-]+:free$/.test(input.model)) throw new Error('Only free models are available here.');
+  if (!Array.isArray(input.messages) || !input.messages.length || !input.messages.every(isText)) throw new Error('Messages are missing or malformed.');
+  const wanted = Number.isInteger(input.max_tokens) && input.max_tokens > 0 ? input.max_tokens : 2048;
+  const effort = input.reasoning?.effort;
+  return {
+    model: input.model,
+    messages: input.messages.map(({ role, content }) => ({ role, content })),
+    max_tokens: Math.min(wanted, MAX_TOKENS),
+    stream: true,
+    ...(['low', 'medium', 'high'].includes(effort) ? { reasoning: { effort } } : {}),
+  };
+}
+
+export function preflight(request) {
+  const origin = checkOrigin(request);
+  if (origin === null) return reply(403, 'This site may not use this relay.');
+  return new Response(null, { status: 204, headers: {
+    'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', Vary: 'Origin',
+    'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400',
+  } });
+}
+
+export async function models(request) {
+  const origin = checkOrigin(request);
+  if (origin === null) return reply(403, 'This site may not use this relay.');
+  if (!process.env.OPENROUTER_API_KEY) return reply(503, 'The cloud models are not set up yet.', origin);
+  const res = await fetch(`${UPSTREAM}/models`).catch(() => null);
+  if (!res?.ok) return reply(502, 'The model service did not answer.', origin);
+  const { data } = await res.json();
+  const free = data.filter(m => m.id.endsWith(':free') && m.architecture?.output_modalities?.includes('text') !== false)
+    .map(m => ({ id: m.id, name: m.name, context_length: m.context_length }));
+  return reply(200, JSON.stringify({ data: free }), origin, { 'Cache-Control': 'public, s-maxage=600' });
+}
+
+export async function chat(request) {
+  const origin = checkOrigin(request);
+  if (origin === null) return reply(403, 'This site may not use this relay.');
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return reply(503, 'The cloud models are not set up yet.', origin);
+  if (tooMany(request.headers.get('x-real-ip') ?? 'unknown')) return reply(429, 'Too many requests. Wait a minute.', origin);
+  let body;
+  try {
+    const text = await request.text();
+    if (text.length > MAX_BODY) return reply(413, 'The conversation is too long. Use /compact.', origin);
+    body = cleanRequest(JSON.parse(text));
+  } catch (e) {
+    return reply(400, e instanceof SyntaxError ? 'Not valid JSON.' : e.message, origin);
+  }
+  let res;
+  try {
+    res = await fetch(`${UPSTREAM}/chat/completions`, {
+      method: 'POST', body: JSON.stringify(body), signal: request.signal,
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Burrow' },
+    });
+  } catch {
+    return reply(502, 'The model service did not answer.', origin);
+  }
+  if (res.status === 429) return reply(429, 'This free model is busy or today\'s shared limit is used up. Try another model.', origin);
+  if (!res.ok) {
+    console.error('OpenRouter', res.status, (await res.text()).slice(0, 300)); // may mention the account: log, do not forward
+    return reply(502, 'The model service refused the request. Try another model.', origin);
+  }
+  return reply(200, res.body, origin, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+}

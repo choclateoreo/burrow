@@ -1,0 +1,6 @@
+{
+  "framework": null,
+  "buildCommand": null,
+  "outputDirectory": "web",
+  "functions": { "api/**/*.js": { "maxDuration": 300 } }
+}

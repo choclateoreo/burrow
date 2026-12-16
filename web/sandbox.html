@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Always load this page in <iframe sandbox="allow-scripts">. It runs untrusted code, so its CSP allows
+     inline scripts but no network. A srcdoc frame would inherit the app's CSP, which forbids inline scripts. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data:; worker-src blob:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Sandbox</title>
+</head>
+<body>
+<script>
+const WORKER = `
+const LIMIT = 20000;
+let sent = 0;
+const show = (v) => {
+  if (typeof v === 'string') return v;
+  if (v instanceof Error) return v.stack || String(v);
+  try { return JSON.stringify(v, null, 2) ?? String(v); } catch { return String(v); }
+};
+const log = (...a) => {
+  if (sent >= LIMIT) return;
+  const line = a.map(show).join(' ').slice(0, LIMIT - sent);
+  sent += line.length + 1;
+  postMessage({ log: line });
+};
+for (const k of ['log', 'info', 'warn', 'error', 'debug']) console[k] = log;
+onmessage = async ({ data }) => {
+  const Fn = (async () => {}).constructor;
+  try {
+    let fn;
+    try { fn = new Fn('return (' + data + '\\n)'); } catch { fn = new Fn(data); }
+    const value = await fn();
+    if (value !== undefined) log(value);
+  } catch (e) { log(e); }
+  postMessage({ done: true });
+};`;
+
+function run(code) {
+  const lines = [];
+  const worker = new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' })));
+  const finish = (note) => {
+    clearTimeout(timer);
+    worker.terminate();
+    if (note) lines.push(note);
+    parent.postMessage({ type: 'result', text: lines.join('\n') || '(no output)' }, '*');
+  };
+  const timer = setTimeout(() => finish('Stopped: the 10 second limit was reached.'), 10000);
+  worker.onmessage = ({ data }) => data.done ? finish() : lines.push(data.log);
+  worker.onerror = (e) => finish('Error: ' + (e.message || 'the worker failed to start'));
+  worker.postMessage(code);
+}
+
+addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  if (e.data?.type === 'run') run(String(e.data.code));
+  if (e.data?.type === 'preview') {
+    // document.open keeps this page's CSP but drops this listener: use a new iframe for each preview.
+    document.open();
+    document.write(String(e.data.html));
+    document.close();
+  }
+});
+</script>
+</body>
+</html>

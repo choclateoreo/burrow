@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
+<title>Burrow</title>
+<meta name="description" content="A free coding workbench for open models. Runs in your browser, with Ollama, or with your own API key.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1eee6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1d1a15" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#input">Skip to message box</a>
+
+<header>
+  <h1><img src="icon.svg" alt="" width="22" height="22">Burrow</h1>
+  <div class="pickers">
+    <label class="pick model"><span>Model</span><select id="model"><option value="">Looking for models…</option></select></label>
+    <button id="load" type="button" hidden>Load</button>
+    <label class="pick"><span>Effort</span><select id="effort"></select></label>
+    <label class="pick"><span>Permissions</span><select id="mode"></select></label>
+  </div>
+  <nav aria-label="Tools">
+    <a id="download" target="_blank" rel="noopener" hidden>Get the app</a>
+    <button id="open-skills" type="button">Skills</button>
+    <button id="open-settings" type="button">Settings</button>
+    <button id="toggle-files" type="button" aria-expanded="false" aria-controls="files">Files</button>
+  </nav>
+</header>
+
+<main>
+  <section id="chat" aria-label="Conversation">
+    <div id="scroll" tabindex="0" role="region" aria-label="Messages">
+      <div id="empty">
+        <h2>What are we building?</h2>
+        <p>Burrow reads, writes and checks code with a free, open model. There is no account. Choose where the model runs:</p>
+        <p id="no-gpu" class="warn" hidden>This browser has no WebGPU, so it cannot run a model by itself. Use Ollama or an API key instead.</p>
+        <dl>
+          <dt data-cloud hidden>In the cloud</dt>
+          <dd data-cloud hidden>Works on any device, with nothing to install. Pick a model from the “Cloud” group. Everyone shares one free daily limit. Your messages and the files Burrow reads go to OpenRouter and the model’s host, which may keep them, so leave out anything private.</dd>
+          <dt>In this browser</dt>
+          <dd>Pick a model from the “In this browser” group above. It downloads once when you press Load or send a message, then runs on your own graphics card and stays private. The size is shown beside each name.</dd>
+          <dt>With Ollama</dt>
+          <dd>Install Ollama on your computer and pull a coding model. Burrow finds it by itself. This is the best choice for larger models. <button class="link" type="button" data-settings>Set it up</button></dd>
+          <dt>With an API key</dt>
+          <dd>OpenRouter and similar services run open models for you, some at no cost. Your messages and files go to that service. <button class="link" type="button" data-settings>Add a key</button></dd>
+        </dl>
+        <h3>Something to start with</h3>
+        <ul id="starters"></ul>
+      </div>
+      <div id="log"></div>
+    </div>
+
+    <div id="progress" hidden>
+      <div id="plan"></div>
+      <div id="todo"></div>
+    </div>
+
+    <form id="composer">
+      <p id="status" role="status" aria-live="polite"></p>
+      <ul id="commands" role="listbox" aria-label="Commands" hidden></ul>
+      <textarea id="input" rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="commands" aria-describedby="hint" placeholder="Describe a change, or type / for commands"></textarea>
+      <div class="actions">
+        <span id="hint">Enter sends, Shift+Enter adds a line</span>
+        <button id="workflow" type="button" aria-pressed="false" title="Plan the task, give each step to a fresh agent, then review the result">Workflow</button>
+        <button id="stop" type="button" hidden>Stop</button>
+        <button id="send" type="submit" class="primary">Send</button>
+      </div>
+    </form>
+  </section>
+
+  <aside id="files" aria-label="Files" hidden>
+    <div class="bar">
+      <strong id="ws-name">Browser workspace</strong>
+      <button id="open-folder" type="button" hidden>Open folder</button>
+      <button id="close-files" type="button">Close</button>
+    </div>
+    <div id="tree"></div>
+    <div id="viewer" hidden>
+      <div class="bar">
+        <strong id="file-name"></strong>
+        <button id="preview" type="button" aria-pressed="false" hidden>Preview</button>
+        <button id="save-file" type="button">Download</button>
+      </div>
+      <div id="file-body"></div>
+    </div>
+  </aside>
+</main>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <div id="confirm-body" tabindex="0" role="region" aria-label="Details"></div>
+  <form method="dialog" class="actions">
+    <button value="deny" autofocus>Deny</button>
+    <button value="allow" class="primary">Allow</button>
+  </form>
+</dialog>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <form method="dialog">
+    <h2 id="settings-title">Settings</h2>
+    <label>Ollama address<input id="ollamaUrl" type="url" required></label>
+    <p class="note">If Ollama is running but no models appear, it may be refusing this page. Start it with the environment variable <code>OLLAMA_ORIGINS</code> set to <code id="origin"></code>.</p>
+    <label>API address<input id="apiUrl" type="url" required></label>
+    <label>API key<input id="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
+    <p class="note">The key stays in this browser. It is sent only to the API address above.</p>
+    <div class="actions"><button id="settings-cancel" type="button">Cancel</button><button value="save" class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="skills" aria-labelledby="skills-title">
+  <h2 id="skills-title">Skills</h2>
+  <p class="note">A skill is a set of written instructions. Run one by typing its name after a slash. Skills found in the workspace are never run on their own.</p>
+  <ul id="skill-list"></ul>
+  <div class="actions">
+    <button id="skill-new" type="button">New skill</button>
+    <label class="button">Import SKILL.md<input id="skill-import" type="file" accept=".md,text/markdown"></label>
+    <form method="dialog"><button class="primary">Done</button></form>
+  </div>
+  <form id="skill-form" hidden>
+    <h3 id="skill-form-title">New skill</h3>
+    <label>Name<input id="skill-name" required pattern="[a-z0-9][a-z0-9\-]*" title="Lowercase letters, numbers and hyphens"></label>
+    <label>When to use it<input id="skill-desc" required></label>
+    <label>Instructions<textarea id="skill-body" rows="7" required></textarea></label>
+    <div class="actions"><button id="skill-cancel" type="button">Cancel</button><button class="primary">Save skill</button></div>
+  </form>
+  <p id="skill-error" role="alert"></p>
+</dialog>
+</body>
+</html>

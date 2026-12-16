@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chat, models, preflight, cleanRequest } from '../relay/relay.js';
+
+const messages = [{ role: 'user', content: 'hi' }];
+const post = (body, headers = {}) => new Request('https://relay.test/api/chat/completions', { method: 'POST', body: JSON.stringify(body), headers });
+
+test('only free models and known fields pass', () => {
+  for (const model of ['openai/gpt-5', 'a/b:free:paid', 'a/b:free,x/y', null]) assert.throws(() => cleanRequest({ model, messages }));
+  const out = cleanRequest({ model: 'a/b:free', messages, max_tokens: 1e9, models: ['x/paid'], plugins: [{}], reasoning: { effort: 'high' } });
+  assert.deepEqual(out, { model: 'a/b:free', messages, max_tokens: 8192, stream: true, reasoning: { effort: 'high' } });
+  assert.throws(() => cleanRequest({ model: 'a/b:free', messages: [{ role: 'user', content: [{}] }] }));
+});
+
+test('origins, missing key, upstream errors and rate limit', async t => {
+  assert.equal(preflight(new Request('https://relay.test/', { headers: { origin: 'https://evil.test' } })).status, 403);
+  assert.equal(preflight(new Request('https://relay.test/', { headers: { origin: 'app://burrow' } })).status, 204);
+  delete process.env.OPENROUTER_API_KEY;
+  assert.equal((await models(new Request('https://relay.test/'))).status, 503);
+  process.env.OPENROUTER_API_KEY = 'placeholder';
+  t.mock.method(console, 'error', () => {});
+  const upstream = t.mock.method(globalThis, 'fetch', async () => new Response('secret detail', { status: 401 }));
+  const ok = { model: 'a/b:free', messages };
+  const failed = await chat(post(ok, { 'x-real-ip': '1' }));
+  assert.equal(failed.status, 502);
+  assert.doesNotMatch(await failed.text(), /secret/);
+  upstream.mock.mockImplementation(async () => new Response('data: [DONE]\n\n'));
+  assert.equal(await (await chat(post(ok, { 'x-real-ip': '2' }))).text(), 'data: [DONE]\n\n');
+  assert.equal(upstream.mock.calls.at(-1).arguments[1].headers.Authorization, 'Bearer placeholder');
+  const codes = [];
+  for (let i = 0; i < 16; i++) codes.push((await chat(post(ok, { 'x-real-ip': '3' }))).status);
+  assert.deepEqual(codes.slice(-2), [200, 429]);
+});

@@ -5,7 +5,7 @@ const MAX_BODY = 400_000;
 const MAX_TOKENS = 8192;
 const PER_MINUTE = 15;
 
-const allowedOrigins = () => ['app://burrow', ...(process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean)];
+const allowedOrigins = () => ['app://burrow', 'https://choclateoreo.github.io', ...(process.env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean)];
 
 // Returns the origin to allow, or null. Same-site requests may carry no Origin header.
 function checkOrigin(request) {

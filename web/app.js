@@ -272,8 +272,10 @@ $('open-folder').onclick = async () => {
 };
 
 for (const node of document.querySelectorAll('[data-cloud]')) node.hidden = !CLOUD_URL;
-$('download').hidden = !RELEASE_URL || !!window.burrow;
-if (RELEASE_URL) $('download').href = RELEASE_URL;
+// Windows has one file, so link it directly. A Mac does not reveal its chip, so people choose on the release page.
+const isPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+$('download').hidden = !RELEASE_URL || !!window.burrow || isPhone;
+$('download').href = /Windows/.test(navigator.userAgent) ? `${RELEASE_URL}/download/Burrow-Setup.exe` : RELEASE_URL;
 
 const refreshModels = () => picker.refresh().catch(e => setStatus(e.message));
 addEventListener('beforeunload', event => { if (controller) event.preventDefault(); });

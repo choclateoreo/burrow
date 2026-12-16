@@ -32,6 +32,20 @@ jobs:
       - run: npm test
       - run: npm run ${{ matrix.script }} -- -c.extraMetadata.version="${GITHUB_REF_NAME#v}"
         working-directory: desktop
+      - name: Open the built app
+        working-directory: desktop/dist
+        run: |
+          case "$RUNNER_OS" in
+            Windows) ./win-unpacked/Burrow.exe --remote-debugging-port=9333 & ;;
+            macOS) codesign --verify --deep --strict mac-arm64/Burrow.app
+              ./mac-arm64/Burrow.app/Contents/MacOS/Burrow --remote-debugging-port=9333 & ;;
+            Linux) xvfb-run -a "$(ls linux-unpacked/burrow* | head -1)" --no-sandbox --remote-debugging-port=9333 & ;;
+          esac
+          for i in $(seq 30); do
+            curl -s http://127.0.0.1:9333/json | grep 'app://burrow/' && exit 0
+            sleep 2
+          done
+          echo "The app did not open"; exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: burrow-${{ matrix.os }}
@@ -44,11 +58,14 @@ jobs:
     permissions:
       contents: write # create the release
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           path: files
           merge-multiple: true
       - run: ls -l files
-      - run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file .github/install.md
         env:
           GH_TOKEN: ${{ github.token }}

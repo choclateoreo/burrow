@@ -2,6 +2,9 @@
 // The key lives only in the server's OPENROUTER_API_KEY variable.
 const UPSTREAM = 'https://openrouter.ai/api/v1';
 const FREE = /^[\w.-]+\/[\w.-]+:free$/;
+// Free models are often full. OpenRouter tries these, in order, when the chosen one cannot answer.
+// shortcut: a fixed list, update it when either model leaves the free tier.
+const BACKUPS = ['meta/muse-ember-1.1:free', 'nvidia/nemotron-3-ultra-550b-a55b:free'];
 const MAX_BODY = 400_000;
 const MAX_TOKENS = 8192;
 const PER_MINUTE = 15;
@@ -46,7 +49,7 @@ export function cleanRequest(input) {
   const wanted = Number.isInteger(input.max_tokens) && input.max_tokens > 0 ? input.max_tokens : 2048;
   const effort = input.reasoning?.effort;
   return {
-    model: input.model,
+    models: [input.model, ...BACKUPS.filter(id => id !== input.model)],
     messages: input.messages.map(({ role, content }) => ({ role, content })),
     max_tokens: Math.min(wanted, MAX_TOKENS),
     stream: true,
@@ -98,7 +101,10 @@ export async function chat(request) {
   } catch {
     return fail(502, 'The model service did not answer.', origin);
   }
-  if (res.status === 429) return fail(429, 'This free model is busy or today\'s shared limit is used up. Try another model.', origin);
+  if (res.status === 429) {
+    console.error('OpenRouter 429', (await res.text()).slice(0, 300));
+    return fail(429, 'This free model is busy or today\'s shared limit is used up. Try another model.', origin);
+  }
   if (!res.ok) {
     console.error('OpenRouter', res.status, (await res.text()).slice(0, 300)); // may mention the account: log, do not forward
     return fail(502, 'The model service refused the request. Try another model.', origin);

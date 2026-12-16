@@ -184,10 +184,11 @@ async function apiFetch(s, path, options = {}) {
 
 function apiLLM(model, s) {
   if (!s.apiKey && isOpenRouter(s.apiUrl)) throw new Error('Add your OpenRouter API key in settings first.');
+  let standIn = ''; // the model answering in place of the chosen one, if any
   return {
     // The relay refuses bodies over 400,000 characters (MAX_BODY), so stay well under that at 3 characters per token.
     contextTokens: Math.min(model.contextTokens || 32768, model.provider === 'cloud' ? 100000 : Infinity),
-    async stream({ messages, maxTokens, effort, signal, onDelta, onFinish }) {
+    async stream({ messages, maxTokens, effort, signal, onDelta, onFinish, onNotice }) {
       const body = { model: model.id, messages, stream: true, max_tokens: maxTokens };
       if (model.provider === 'cloud' || isOpenRouter(s.apiUrl)) body.reasoning = { effort: effort === 'max' ? 'high' : effort };
       const res = await apiFetch(s, '/chat/completions', postJson(body, signal));
@@ -198,6 +199,12 @@ function apiLLM(model, s) {
         if (data === '[DONE]') { finish ??= 'stop'; break; }
         const chunk = JSON.parse(data);
         if (chunk.error) throw new Error(`API: ${chunk.error.message || chunk.error}`);
+        if (model.provider === 'cloud' && chunk.model) {
+          // Names may gain a date, as in google/gemma-4-31b-it-20260402:free.
+          const now = chunk.model.startsWith(model.id.replace(/:free$/, '')) ? '' : chunk.model.replace(/:free$/, '');
+          if (now && now !== standIn) onNotice?.(`${model.label} is busy right now, so ${now} is answering instead.`);
+          standIn = now;
+        }
         const delta = chunk.choices?.[0]?.delta?.content;
         if (delta) { text += delta; onDelta?.(delta); }
         finish = chunk.choices?.[0]?.finish_reason || finish;

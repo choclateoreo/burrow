@@ -8,7 +8,9 @@ const post = (body, headers = {}) => new Request('https://relay.test/api/chat/co
 test('only free models and known fields pass', () => {
   for (const model of ['openai/gpt-5', 'a/b:free:paid', 'a/b:free,x/y', null]) assert.throws(() => cleanRequest({ model, messages }));
   const out = cleanRequest({ model: 'a/b:free', messages, max_tokens: 1e9, models: ['x/paid'], plugins: [{}], reasoning: { effort: 'high' } });
-  assert.deepEqual(out, { model: 'a/b:free', messages, max_tokens: 8192, stream: true, reasoning: { effort: 'high' } });
+  assert.deepEqual(out, { models: ['a/b:free', ...out.models.slice(1)], messages, max_tokens: 8192, stream: true, reasoning: { effort: 'high' } });
+  assert.ok(out.models.length > 1 && out.models.every(id => id.endsWith(':free')));
+  assert.equal(new Set(cleanRequest({ model: out.models[1], messages }).models).size, 2);
   assert.throws(() => cleanRequest({ model: 'a/b:free', messages: [{ role: 'user', content: [{}] }] }));
 });
 

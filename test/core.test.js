@@ -207,3 +207,17 @@ test('a single value without its inner tag is accepted, and errors show the righ
   assert.match(bare('write_file').error, /<path>[\s\S]*<content>/);
   assert.match(parseToolCalls('<tool name="read_file">\n<file>a</file>\n</tool>').error, /missing <path>/);
 });
+
+test('a stand-in cloud model is announced once', async t => {
+  const reply = model => new Response(`data: ${JSON.stringify({ model, choices: [{ delta: { content: 'hi' }, finish_reason: 'stop' }] })}\n\n`);
+  let name = 'x/backup:free';
+  t.mock.method(globalThis, 'fetch', async () => reply(name));
+  const llm = await createLLM({ provider: 'cloud', id: 'g/gemma:free', label: 'Gemma' }, {});
+  const notices = [];
+  const ask = () => llm.stream({ messages: [], maxTokens: 9, effort: 'low', onNotice: n => notices.push(n) });
+  await ask(); await ask();
+  assert.deepEqual(notices, ['Gemma is busy right now, so x/backup is answering instead.']);
+  name = 'g/gemma-2026:free';
+  await ask();
+  assert.equal(notices.length, 1);
+});

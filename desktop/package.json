@@ -54,7 +54,8 @@
       "icon": "build/icon.png",
       "category": "public.app-category.developer-tools",
       "identity": "-",
-      "artifactName": "Burrow-mac-${arch}.${ext}"
+      "artifactName": "Burrow-mac-${arch}.${ext}",
+      "hardenedRuntime": false
     },
     "linux": {
       "target": [

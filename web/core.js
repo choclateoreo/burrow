@@ -68,11 +68,11 @@ export function fitContext(messages, budget, task) {
   return out.map(({ role, content }) => ({ role, content }));
 }
 
-async function ask({ llm, messages, task, effort, signal, onDelta, onFinish }) {
+async function ask({ llm, messages, task, effort, signal, onDelta, onFinish, onNotice }) {
   signal?.throwIfAborted();
   const maxTokens = Math.min(EFFORT[effort].maxTokens, Math.floor(llm.contextTokens / 3));
   const fitted = fitContext(messages, llm.contextTokens - maxTokens, task);
-  const raw = await llm.stream({ messages: fitted, maxTokens, effort, signal, onDelta, onFinish });
+  const raw = await llm.stream({ messages: fitted, maxTokens, effort, signal, onDelta, onFinish, onNotice });
   signal?.throwIfAborted();
   return cutInventedResults(stripThinking(raw));
 }
@@ -101,6 +101,7 @@ export async function runAgent(options) {
     const reply = await ask({
       llm, messages: [system, ...messages], task, effort, signal,
       onDelta: t => onEvent({ type: 'delta', text: t }), onFinish: reason => { cut = reason === 'length'; },
+      onNotice: t => onEvent({ type: 'notice', text: t }),
     });
     const { calls, error, prose } = parseToolCalls(reply);
     messages.push({ role: 'assistant', content: reply || '(no answer)' });

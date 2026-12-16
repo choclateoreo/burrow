@@ -255,3 +255,17 @@ test('tool calls with common slips still run', () => {
   assert.equal(parseToolCalls('{"name": "write_file", "args": {"path": "a"}}').calls.length, 0);
   assert.equal(parseToolCalls('Like {"name": "list_files"} for example.').calls.length, 0);
 });
+
+test('a model that only says it is making a file is asked once more', async () => {
+  const s = setup(['Creating coin.html now.', call('write_file', { path: 'coin.html', content: 'x' }), 'Done.']);
+  await runAgent(s.args);
+  assert.equal(s.store.get('coin.html'), 'x');
+  for (const [reply, options] of [['A variable is a named value.', {}], ['I will create the file.', { mode: 'plan' }]]) {
+    const quiet = setup([reply], {}, options);
+    await runAgent(quiet.args);
+    assert.equal(quiet.seen.length, 1);
+  }
+  const twice = setup(['I will create a.html.', 'I will create a.html.']);
+  await runAgent(twice.args);
+  assert.equal(twice.seen.length, 2);
+});

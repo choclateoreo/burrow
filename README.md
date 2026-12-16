@@ -96,7 +96,8 @@ back for fixing. Each step starts with a clean memory, which helps small models.
 
 ## Persist
 
-Persist and Workflow are separate modes: turning one on turns the other off.
+Persist and Workflow are separate modes: turning one on turns the other off. Each has its own glow around the prompt box, with a shooting star
+crossing the chat now and then.
 
 Turn on **Persist** to keep the AI working on a request. When it finishes, four picky reviewers check
 the work, each in their own mood: grumpy, worried, disappointed and impatient. The AI fixes what they

@@ -2,7 +2,8 @@
 import { EFFORT, MODES } from './core.js';
 import { memoryWorkspace, folderWorkspace, desktopWorkspace } from './workspace.js';
 import { el } from './render.js';
-import { load, save, settingsDialog, skillsDialog, workspaceSkills, allSkills } from './dialogs.js';
+import { load, save, settingsDialog, skillsDialog, workspaceSkills, allSkills, applyMotion } from './dialogs.js';
+applyMotion();
 import { commandMenu } from './menu.js';
 import { modelPicker } from './models.js';
 import { newSession, loadSessions, indexedBackend } from './sessions.js';
@@ -74,8 +75,7 @@ function select(session) {
   grow();
   $('mode').value = current.mode;
   $('effort').value = current.effort;
-  $('workflow').setAttribute('aria-pressed', current.workflow);
-  $('persist').setAttribute('aria-pressed', !!current.persist);
+  paintMode();
   picker.choose(current.model);
   view.show(current);
   listSessions();
@@ -213,8 +213,15 @@ $('progress').onclick = () => panes.select('tasks');
 function setMode(name) {
   current.workflow = name === 'workflow' && !current.workflow;
   current.persist = name === 'persist' && !current.persist;
-  $('workflow').setAttribute('aria-pressed', current.workflow);
-  $('persist').setAttribute('aria-pressed', current.persist);
+  paintMode();
+  const still = !load('motion', false) && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still && (current.workflow || current.persist)) setStatus('Animations are off on this device. Settings can turn them on.');
+}
+// The chosen mode shows on its button and, through data-mode, in the prompt box glow and the sky behind the chat.
+function paintMode() {
+  $('workflow').setAttribute('aria-pressed', !!current.workflow);
+  $('persist').setAttribute('aria-pressed', !!current.persist);
+  $('app').dataset.mode = current.workflow ? 'workflow' : current.persist ? 'persist' : '';
 }
 $('workflow').onclick = () => setMode('workflow');
 $('persist').onclick = () => setMode('persist');

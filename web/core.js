@@ -77,6 +77,12 @@ async function ask({ llm, messages, task, effort, signal, onDelta, onFinish, onN
   return cutInventedResults(stripThinking(raw));
 }
 
+// Weak models sometimes say they are making a file, then stop without calling any tool.
+const CLAIM = /\b(?:I['’]?ll|I will|I['’]?m|let me|I(?: have|['’]ve)? (?:created|wrote|saved|updated))\b|^\W*(?:creating|writing|making|adding|created|wrote|saved|updated|verifying)\b/im;
+const unfinished = text => CLAIM.test(text) && /\bfile\b|\bpage\b|\b[\w-]+\.(?:html|css|js|ts|py|json|md|txt)\b/i.test(text);
+const NUDGE = 'No file has been written or changed, because you did not call a tool that does it. Call the tool now. '
+  + 'If nothing needs changing, say so plainly.';
+
 export async function runAgent(options) {
   const { llm, fs, messages, effort, mode, skills = [], signal, confirm, role, isSubagent = false, reviewOnly = false, noTools = false } = options;
   const onEvent = options.onEvent ?? (() => {});
@@ -93,7 +99,7 @@ export async function runAgent(options) {
   const ctx = { fs, mode, skills, signal, confirm, onEvent, changed, runSubagent, isSubagent, reviewOnly, noTools };
   const task = messages.at(-1);
   let verifyLeft = EFFORT[effort].verify;
-  let text = '', failures = 0, empty = 0, cut = false;
+  let text = '', failures = 0, empty = 0, nudged = false, cut = false;
 
   for (let step = 0; step < EFFORT[effort].steps; step++) {
     const continued = cut;
@@ -115,6 +121,12 @@ export async function runAgent(options) {
       }
       if (!reply && empty++ < 1) {
         messages.push({ role: 'user', content: 'You sent nothing. Continue, or give your final answer.' });
+        continue;
+      }
+      if (!changed.size && !nudged && mode !== 'plan' && !reviewOnly && !noTools && unfinished(prose)) {
+        nudged = true;
+        onEvent({ type: 'notice', text: 'The model did not write anything. Asking it again.' });
+        messages.push({ role: 'user', content: NUDGE });
         continue;
       }
       if (changed.size && verifyLeft-- > 0) {

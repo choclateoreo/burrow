@@ -13,6 +13,9 @@ export function save(key, value) {
 
 // ---- Settings ----
 
+// The stylesheet stops all motion on devices that ask for it, unless this is on.
+export const applyMotion = () => document.documentElement.toggleAttribute('data-motion', load('motion', false));
+
 const DEFAULTS = { ollamaUrl: 'http://localhost:11434', apiUrl: 'https://openrouter.ai/api/v1', apiKey: '' };
 export const getSettings = () => ({ ...DEFAULTS, ...load('settings', {}) });
 
@@ -24,12 +27,15 @@ export function settingsDialog(onSave) {
     const now = getSettings();
     for (const key of keys) $(key).value = now[key];
     $('sound').checked = load('sound', true);
+    $('motion').checked = load('motion', false);
     dialog.returnValue = '';
     dialog.showModal();
   };
   dialog.addEventListener('close', () => {
     if (dialog.returnValue !== 'save') return;
     save('sound', $('sound').checked);
+    save('motion', $('motion').checked);
+    applyMotion();
     save('settings', Object.fromEntries(keys.map(key => [key, $(key).value.trim()])));
     onSave();
   });

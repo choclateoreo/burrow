@@ -27,9 +27,9 @@ async function systemPrompt({ fs, mode, skills, role, isSubagent, reviewOnly, no
     role ?? 'You are Burrow, a careful coding agent. You work on the files in the user\'s workspace.',
     ...(noTools ? ['Answer directly. You have no tools.'] : [`To use a tool, write a block exactly like this, with raw unescaped text inside:
 <tool name="read_file">
-<path>src/app.js</path>
+<path>the/file/path</path>
 </tool>
-For a tool without parameters write <tool name="list_files"></tool>. Then stop and wait: results arrive in the next message.`,
+Put real values in place of the example ones; never guess a file name. For a tool without parameters write <tool name="list_files"></tool>. Then stop and wait: results arrive in the next message.`,
       `Tools:\n${tools}`,
       `Rules:
 - Read a file before you edit it. Never guess what it contains.
@@ -99,7 +99,8 @@ export async function runAgent(options) {
   const ctx = { fs, mode, skills, signal, confirm, onEvent, changed, runSubagent, isSubagent, reviewOnly, noTools };
   const task = messages.at(-1);
   let verifyLeft = EFFORT[effort].verify;
-  let text = '', failures = 0, empty = 0, nudged = false, cut = false;
+  const failed = new Map(); // how often each exact call has failed since the last success
+  let text = '', failures = 0, stuck = false, empty = 0, nudged = false, cut = false;
 
   for (let step = 0; step < EFFORT[effort].steps; step++) {
     const continued = cut;
@@ -149,6 +150,13 @@ export async function runAgent(options) {
         output = `Error: ${e.message}`;
       }
       failures = ok ? 0 : failures + 1;
+      const key = JSON.stringify(call);
+      if (ok) failed.clear();
+      else {
+        failed.set(key, (failed.get(key) ?? 0) + 1);
+        if (failed.get(key) > 1) output += '\nThis exact call already failed. Do not repeat it: use list_files to see what exists, or answer without it.';
+        stuck ||= failed.get(key) > 2;
+      }
       onEvent({ type: 'result', id, ok, text: output });
       results.push(`<result tool="${call.name}">\n${output}\n</result>`);
     }
@@ -157,6 +165,10 @@ export async function runAgent(options) {
     }
     if (error) { failures++; results.push(`<result tool="error">\n${error}\n</result>`); }
     messages.push({ role: 'user', content: results.join('\n') });
+    if (stuck) {
+      onEvent({ type: 'notice', text: 'Stopped: the model kept repeating a step that fails. Pick another model and send your message again.' });
+      return { text, changed: [...changed], incomplete: true };
+    }
     if (failures >= 6) {
       onEvent({ type: 'notice', text: 'Stopped after six failed steps in a row. Try a larger model or a smaller task.' });
       return { text, changed: [...changed], incomplete: true };

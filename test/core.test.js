@@ -5,7 +5,7 @@ import { runAgent, compact, fitContext, parseSkill, BUILTIN_SKILLS } from '../we
 import { runWorkflow, parsePlan, approved } from '../web/workflow.js';
 import { runPanel } from '../web/persist.js';
 import { readLines, createLLM, nextBest } from '../web/providers.js';
-import { normalizePath, abortable, folderWorkspace } from '../web/workspace.js';
+import { normalizePath, abortable, folderWorkspace, memoryWorkspace } from '../web/workspace.js';
 
 const call = (name, args = {}) =>
   `<tool name="${name}">\n${Object.entries(args).map(([k, v]) => `<${k}>\n${v}\n</${k}>`).join('\n')}\n</tool>`;
@@ -289,4 +289,12 @@ test('a busy cloud model is swapped for the next best one', async () => {
   const m = (id, contextTokens) => ({ id, contextTokens, provider: 'cloud' });
   const list = [m('me:free', 64000), m('tiny/x:free', 8000), m('other/y:free', 200000), m('meta/muse-ember-1.1:free', 200000)];
   assert.deepEqual(nextBest(list, list[0]), ['meta/muse-ember-1.1:free', 'other/y:free']);
+});
+
+test('a failing call repeated three times stops the run', async () => {
+  let asked = 0;
+  const llm = { contextTokens: 16000, stream: async () => { asked++; return '<tool name="read_file">\n<path>nope.js</path>\n</tool>'; } };
+  const out = await runAgent({ llm, fs: memoryWorkspace(), messages: [{ role: 'user', content: 'hi' }], effort: 'medium', mode: 'auto' });
+  assert.equal(asked, 3);
+  assert.equal(out.incomplete, true);
 });

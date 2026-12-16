@@ -60,6 +60,8 @@ async function listApi(s, provider = 'api') {
     const tried = ['muse-ember', 'nemotron-3-ultra', 'flint'].findIndex(name => id.includes(name));
     return tried >= 0 ? tried : /cod(e|er|ing)/i.test(id) ? 10 : 20;
   };
+  // Models built only to emit tool calls cannot hold a conversation or finish a task.
+  data = data.filter(m => !/toolcall/i.test(m.id));
   data.sort((a, b) => rank(a) - rank(b));
   return data.map(m => ({ id: m.id, label: m.name || m.id, provider, contextTokens: m.context_length }));
 }

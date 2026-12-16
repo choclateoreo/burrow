@@ -138,7 +138,7 @@ export function createRunner({ getFs, makeLLM, getSkills, save, notify }) {
       session.messages.push({ role: 'assistant', content: done.text });
       add(session, { kind: 'text', text: done.text });
     } else done = await runAgent(options);
-    if (!persist || session.mode === 'plan') return;
+    if (!persist || workflow || session.mode === 'plan') return; // /workflow can be typed while Persist is on
     if (session.mode === 'ask') onEvent({ type: 'notice', text: 'Persist will wait for your approval of each fix. Choose "Allow edits" to let it work alone.' });
     await runPanel({ ...options, task: prompt, reply: done.text, changed: done.changed });
   });

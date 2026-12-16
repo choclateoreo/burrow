@@ -209,14 +209,15 @@ $('input').addEventListener('input', grow);
 $('composer').onsubmit = event => { event.preventDefault(); submit(); };
 $('stop').onclick = () => runner.stop(current.id);
 $('progress').onclick = () => panes.select('tasks');
-$('workflow').onclick = () => {
-  current.workflow = !current.workflow;
+// Workflow and Persist are two different ways to work, so turning one on turns the other off.
+function setMode(name) {
+  current.workflow = name === 'workflow' && !current.workflow;
+  current.persist = name === 'persist' && !current.persist;
   $('workflow').setAttribute('aria-pressed', current.workflow);
-};
-$('persist').onclick = () => {
-  current.persist = !current.persist;
   $('persist').setAttribute('aria-pressed', current.persist);
-};
+}
+$('workflow').onclick = () => setMode('workflow');
+$('persist').onclick = () => setMode('persist');
 $('new-chat').onclick = create;
 $('toggle-sidebar').onclick = () => {
   const open = $('app').classList.contains('closed');

@@ -197,7 +197,7 @@ https links open in the system browser. Permission requests are denied except `c
 
 Deployed as Vercel functions. `api/chat/completions.js` exports `POST` and `OPTIONS`; `api/models.js` exports `GET` and `OPTIONS`.
 
-- Env: `OPENROUTER_API_KEY` (required, server only), `ALLOWED_ORIGINS` (comma-separated extra origins; `app://burrow` is always allowed).
+- Env: `OPENROUTER_API_KEY` (required, server only, may list several keys), `ALLOWED_ORIGINS` (comma-separated extra origins; `app://burrow` is always allowed).
 - Origin check: requests with no Origin or the same origin pass. Other origins must be in the list, or get 403.
 - `GET /models`: lists OpenRouter models ending in `:free`, cached 600 s at the edge.
 - `POST /chat/completions`: body capped at 400 KB. Only `:free` models pass. Only known fields are forwarded, `max_tokens` is capped at 8192, and `reasoning.effort` is kept only for low, medium and high. Responses stream through.

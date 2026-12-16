@@ -42,3 +42,13 @@ test('the model list has the shape the website expects, free models only', async
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { data: [{ id: 'a/b:free', name: 'B', context_length: 1000 }] });
 });
+
+test('a used-up key hands over to the next one', async t => {
+  process.env.OPENROUTER_API_KEY = 'first, second';
+  t.mock.method(console, 'error', () => {});
+  const upstream = t.mock.method(globalThis, 'fetch', async (url, o) => o.headers.Authorization === 'Bearer first'
+    ? new Response('{}', { status: 429 }) : new Response('data: [DONE]\n\n'));
+  const res = await chat(post({ model: 'a/b:free', messages }, { 'x-real-ip': '9' }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(upstream.mock.calls.map(c => c.arguments[1].headers.Authorization), ['Bearer first', 'Bearer second']);
+});

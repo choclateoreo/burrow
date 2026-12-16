@@ -81,8 +81,9 @@ export async function models(request) {
 export async function chat(request) {
   const origin = checkOrigin(request);
   if (origin === null) return fail(403, 'This site may not use this relay.');
-  const key = process.env.OPENROUTER_API_KEY;
-  if (!key) return fail(503, 'The cloud models are not set up yet.', origin);
+  // Several keys may be given, separated by commas; the next one is used when one is refused or used up.
+  const keys = (process.env.OPENROUTER_API_KEY ?? '').split(/[\s,]+/).filter(Boolean);
+  if (!keys.length) return fail(503, 'The cloud models are not set up yet.', origin);
   if (tooMany(request.headers.get('x-real-ip') ?? 'unknown')) return fail(429, 'Too many requests. Wait a minute.', origin);
   let body;
   try {
@@ -94,10 +95,13 @@ export async function chat(request) {
   }
   let res;
   try {
-    res = await fetch(`${UPSTREAM}/chat/completions`, {
-      method: 'POST', body: JSON.stringify(body), signal: request.signal,
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Burrow' },
-    });
+    for (const key of keys) {
+      res = await fetch(`${UPSTREAM}/chat/completions`, {
+        method: 'POST', body: JSON.stringify(body), signal: request.signal,
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Burrow' },
+      });
+      if (![401, 402, 429].includes(res.status)) break;
+    }
   } catch {
     return fail(502, 'The model service did not answer.', origin);
   }

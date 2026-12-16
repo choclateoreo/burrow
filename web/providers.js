@@ -166,11 +166,14 @@ async function ollamaLLM(model, s, loadSignal) {
 // ---- OpenAI-compatible API ----
 
 async function apiFetch(s, path, options = {}) {
-  const headers = { ...options.headers };
-  if (s.apiKey) headers.Authorization = `Bearer ${s.apiKey}`;
+  // Several keys may be given, separated by commas; the next one is used when one is refused or used up.
+  const keys = (s.apiKey ?? '').split(/[\s,]+/).filter(Boolean);
   let res;
   try {
-    res = await fetch(s.apiUrl + path, { ...options, headers });
+    for (const key of keys.length ? keys : ['']) {
+      res = await fetch(s.apiUrl + path, { ...options, headers: { ...options.headers, ...(key ? { Authorization: `Bearer ${key}` } : {}) } });
+      if (![401, 402, 429].includes(res.status)) break;
+    }
   } catch (e) {
     if (isAbort(e)) throw e;
     throw new Error(`Cannot reach ${s.apiUrl}. Check the address and your connection; the server must also allow requests from web pages (CORS).`);

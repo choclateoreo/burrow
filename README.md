@@ -122,7 +122,7 @@ conversation, files stay), `/compact` (summarise to free memory), `/undo`, `/eff
 The cloud models run through a small relay you deploy yourself. Visitors never see your key.
 
 1. Import this repository in [Vercel](https://vercel.com).
-2. In the Vercel project settings, add an environment variable named `OPENROUTER_API_KEY` with your
+2. In the Vercel project settings, add an environment variable named `OPENROUTER_API_KEY` (several keys: separate with commas) with your
    OpenRouter key. Put the key there only, never in the code.
 3. Add an environment variable named `ALLOWED_ORIGINS` set to the origin of your website, such as
    `https://example.com`. Use a comma between several origins.

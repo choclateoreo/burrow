@@ -10,7 +10,7 @@ const keyOf = m => `${m.provider}:${m.id}`;
 const gigabytes = n => `${(n / 1e9).toFixed(1)} GB`;
 
 export function modelPicker(setStatus) {
-  let models = [], loadedKey = '';
+  let models = [], loadedKey = '', listed = Promise.resolve();
   const selected = () => models.find(m => keyOf(m) === $('model').value);
 
   function changed() {
@@ -18,10 +18,19 @@ export function modelPicker(setStatus) {
     $('load').hidden = !model || model.provider !== 'browser' || loadedKey === keyOf(model);
   }
 
-  async function refresh() {
+  function refresh() {
+    const done = fill();
+    listed = done.catch(() => {});
+    return done;
+  }
+
+  async function fill() {
     const gpu = !!await navigator.gpu?.requestAdapter().catch(() => null);
     $('no-gpu').hidden = gpu;
-    const found = await listModels(getSettings());
+    // On the public website, looking for Ollama makes the browser ask every visitor for local network access,
+    // so it waits until someone has saved Settings.
+    const hosted = location.protocol === 'https:' && !load('settings', null);
+    const found = await listModels(getSettings(), { ollama: !hosted });
     models = found.filter(m => (gpu || m.provider !== 'browser') && !/embed/i.test(m.id));
     loadedKey = ''; // the address or key may have changed
     $('model').replaceChildren(...Object.entries(GROUPS).map(([provider, label]) => {
@@ -44,6 +53,7 @@ export function modelPicker(setStatus) {
   // Each chat keeps its own model, so the caller says which. Stopping only stops the wait:
   // a browser model keeps loading, and the next call picks that load up.
   async function ensure(key, signal, report = setStatus) {
+    await abortable(listed, signal); // a message sent while the list is loading waits for it
     const model = models.find(m => keyOf(m) === key) ?? selected();
     if (!model) throw new Error('There is no model to use yet. Open Settings to add an API key or connect Ollama.');
     if (model.provider === 'browser' && loadedKey !== keyOf(model)) report(`Loading ${model.label}`);

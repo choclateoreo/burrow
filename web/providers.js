@@ -30,7 +30,7 @@ const isOpenRouter = url => /^https:\/\/openrouter\.ai(\/|$)/.test(url);
 
 // Resolves even when a server is down. The returned array carries
 // `errors: {cloud?, ollama?, api?}` so the interface can explain what is missing.
-export async function listModels(settings) {
+export async function listModels(settings, { ollama: wantOllama = true } = {}) {
   const s = withDefaults(settings);
   const errors = {};
   const attempt = (name, promise) => promise.catch(e => { errors[name] = e.message; return []; });
@@ -38,7 +38,7 @@ export async function listModels(settings) {
   const wantApi = s.apiKey || !isOpenRouter(s.apiUrl);
   const [shared, ollama, api] = await Promise.all([
     CLOUD_URL ? attempt('cloud', listApi(cloud(s), 'cloud')) : [],
-    attempt('ollama', listOllama(s)),
+    wantOllama ? attempt('ollama', listOllama(s)) : [],
     wantApi ? attempt('api', listApi(s)) : [],
   ]);
   const browser = BROWSER_MODELS.map(({ fallbackId, ...model }) => model);

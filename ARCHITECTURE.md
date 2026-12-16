@@ -37,7 +37,7 @@ exposing the owner's key. Plain ES modules, no framework, no runtime dependencie
 | `api/chat/completions.js`, `api/models.js` | Vercel function entry points that re-export `relay/relay.js`. |
 | `desktop/main.js`, `preload.cjs`, `files.js` | Electron shell, IPC bridge, and the folder-confined file and shell functions. |
 | `desktop/files.test.js` | `node --test` for the desktop file functions. |
-| `.github/workflows/` | `pages.yml` (website), `release.yml` (tag `v*` builds Windows, macOS and Linux installers). |
+| `.github/workflows/` | `pages.yml` (website), `release.yml` (tag `v*` builds Windows and macOS installers). |
 
 Tests: `npm test` in `desktop/` covers the desktop file functions. There are no tests yet for `web/`.
 

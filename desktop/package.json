@@ -16,8 +16,7 @@
     "test": "node --test files.test.js",
     "dist": "npm run dist:win",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
-    "dist:mac": "electron-builder --mac dmg zip --arm64 --x64 --publish never",
-    "dist:linux": "electron-builder --linux AppImage deb --x64 --publish never"
+    "dist:mac": "electron-builder --mac dmg zip --arm64 --x64 --publish never"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -56,16 +55,6 @@
       "identity": "-",
       "artifactName": "Burrow-mac-${arch}.${ext}",
       "hardenedRuntime": false
-    },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "icon": "build/icon.png",
-      "category": "Development",
-      "maintainer": "Burrow contributors <burrow@users.noreply.github.com>",
-      "artifactName": "Burrow-linux.${ext}"
     }
   },
   "homepage": "https://github.com/choclateoreo/burrow"

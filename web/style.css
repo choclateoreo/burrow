@@ -355,7 +355,7 @@ label.button:focus-within { outline: 2px solid var(--accent); outline-offset: 2p
 #mole .foot { animation: step .4s steps(1) infinite; }
 #mole .b { animation-delay: -.2s; }
 #mole .laptop { display: none; }
-#app:is([data-mode="workflow"], [data-mode="persist"]) #mole svg { animation: none; left: calc(100% - 64px); }
+#app:is([data-mode="workflow"], [data-mode="persist"]) #mole svg { animation-play-state: paused; }
 #app:is([data-mode="workflow"], [data-mode="persist"]) #mole .laptop { display: inline; }
 #app:is([data-mode="workflow"], [data-mode="persist"]) #mole .foot { animation: none; }
 #mole .hand { animation: step .24s steps(1) infinite; }

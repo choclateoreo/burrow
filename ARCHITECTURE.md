@@ -145,7 +145,7 @@ settings = { ollamaUrl, apiUrl, apiKey }
 | provider | Source | Notes |
 |---|---|---|
 | `cloud` | `CLOUD_URL` (the relay) | Listed only when `CLOUD_URL` is set. Gets its own settings with no key. Only `:free` models are listed. |
-| `browser` | WebLLM in this browser | Qwen2.5-Coder 0.5B, 1.5B and 7B (q4f16 build, q4f32 fallback). Needs WebGPU. Weights cached by the browser. |
+| `browser` | WebLLM in this browser | SmolLM2 360M (chat only, no tools), Qwen2.5-Coder 0.5B, 1.5B and 7B (q4f16 build, q4f32 fallback). Needs WebGPU. Weights cached by the browser. |
 | `ollama` | `<ollamaUrl>/api/tags` and `/api/chat` | Context is `min(model context, 16384)`, passed as `num_ctx`. |
 | `api` | Any OpenAI-compatible URL with the user's key | Default OpenRouter. With OpenRouter only `:free` models are listed, and the key is not sent unless set. |
 

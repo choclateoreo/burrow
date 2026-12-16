@@ -311,3 +311,11 @@ test('a lost GPU is told apart from a missing one', () => {
   assert.ok(gpuFailed(new Error("Failed to execute 'mapAsync' on 'GPUBuffer': Buffer was unmapped before mapping was resolved.")));
   assert.ok(!gpuFailed(new Error('This browser has no WebGPU support.')));
 });
+
+test('a chat-only model gets a short prompt without tools', async () => {
+  const s = setup(['I will create a.html.']);
+  s.args.llm.chatOnly = true;
+  await runAgent(s.args);
+  assert.equal(s.seen.length, 1);
+  assert.doesNotMatch(s.seen[0].messages[0].content, /<tool|write_file/);
+});

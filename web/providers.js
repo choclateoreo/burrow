@@ -6,15 +6,18 @@ const DEFAULTS = { ollamaUrl: 'http://localhost:11434', apiUrl: 'https://openrou
 
 // `f16` builds are smaller but need the shader-f16 GPU feature; `f32` runs everywhere.
 export const BROWSER_MODELS = [
+  { name: 'SmolLM2-360M', note: 'smallest, simple chat only', size: 376e6, context: 4096, chatOnly: true },
   { name: 'Qwen2.5-Coder-0.5B', note: 'tiny', size: 945e6 },
   { name: 'Qwen2.5-Coder-1.5B', note: 'small', size: 1630e6 },
   { name: 'Qwen2.5-Coder-7B', note: 'best in browser, needs a strong GPU', size: 5107e6 },
-].map(({ name, note, size }) => ({
+].map(({ name, note, size, context = 8192, chatOnly = false }) => ({
   id: `${name}-Instruct-q4f16_1-MLC`,
   fallbackId: `${name}-Instruct-q4f32_1-MLC`,
   label: `${name} (${note})`,
   provider: 'browser',
   size, // GPU memory needed, in bytes
+  context,
+  chatOnly, // too small to follow the tool instructions: they turn its answers into nonsense
 }));
 
 const withDefaults = settings => {
@@ -263,6 +266,7 @@ function apiLLM(model, s) {
 // ---- WebLLM ----
 
 let browserContext = 8192; // halved for the rest of the visit once the GPU gives out
+const contextOf = model => Math.min(model.context, browserContext);
 let loaded = null; // { id, engine }: only one model fits in GPU memory at a time
 let loading = null; // { id, promise }: a load in progress, shared by everyone who asks for that model
 
@@ -288,7 +292,7 @@ async function startBrowserModel(model, onProgress) {
   }
   const { CreateMLCEngine } = await import('./vendor/web-llm.js');
   const engine = await CreateMLCEngine(id, { initProgressCallback: p => onProgress(p.text) },
-    { context_window_size: browserContext });
+    { context_window_size: contextOf(model) });
   loaded = { id: model.id, engine };
   return engine;
 }
@@ -326,7 +330,8 @@ async function survivingGpu(job, onProgress) {
 async function browserLLM(model, onProgress) {
   await inTurn(() => survivingGpu(() => loadBrowserModel(model, onProgress), onProgress));
   return {
-    get contextTokens() { return browserContext; },
+    get contextTokens() { return contextOf(model); },
+    chatOnly: model.chatOnly,
     stream: options => inTurn(() => survivingGpu(() => generate(options), onProgress), options.signal),
   };
 
@@ -337,7 +342,8 @@ async function browserLLM(model, onProgress) {
     signal?.addEventListener('abort', interrupt);
     let text = '', finish;
     try {
-      const chunks = await engine.chat.completions.create({ messages, stream: true, max_tokens: maxTokens });
+      const chunks = await engine.chat.completions.create({ messages, stream: true, max_tokens: maxTokens,
+        ...(model.chatOnly ? { temperature: 0.2, top_p: 0.9 } : {}) }); // the settings SmolLM2 recommends; it rambles at the default
       for await (const chunk of chunks) {
         const delta = chunk.choices[0]?.delta?.content;
         if (delta) { text += delta; onDelta?.(delta); }

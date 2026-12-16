@@ -84,7 +84,9 @@ const NUDGE = 'No file has been written or changed, because you did not call a t
   + 'If nothing needs changing, say so plainly.';
 
 export async function runAgent(options) {
-  const { llm, fs, messages, effort, mode, skills = [], signal, confirm, role, isSubagent = false, reviewOnly = false, noTools = false } = options;
+  const { llm, fs, messages, effort, mode, skills = [], signal, confirm, isSubagent = false, reviewOnly = false } = options;
+  const noTools = options.noTools || !!llm.chatOnly;
+  const role = options.role ?? (llm.chatOnly ? 'You are a helpful assistant.' : undefined);
   const onEvent = options.onEvent ?? (() => {});
   const changed = new Set();
   const system = { role: 'system', content: await systemPrompt({ fs, mode, skills, role, isSubagent, reviewOnly, noTools }) };

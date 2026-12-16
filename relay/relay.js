@@ -15,7 +15,7 @@ function checkOrigin(request) {
 }
 
 function reply(status, body, origin, headers = {}) {
-  return new Response(typeof body === 'string' ? JSON.stringify({ error: { message: body } }) : body, {
+  return new Response(body, {
     status,
     headers: {
       'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Origin',
@@ -23,6 +23,8 @@ function reply(status, body, origin, headers = {}) {
     },
   });
 }
+
+const fail = (status, message, origin) => reply(status, JSON.stringify({ error: { message } }), origin);
 
 // shortcut: counts per server instance, move to a shared store if one visitor keeps using up the daily quota.
 const visits = new Map();
@@ -53,7 +55,7 @@ export function cleanRequest(input) {
 
 export function preflight(request) {
   const origin = checkOrigin(request);
-  if (origin === null) return reply(403, 'This site may not use this relay.');
+  if (origin === null) return fail(403, 'This site may not use this relay.');
   return new Response(null, { status: 204, headers: {
     'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST', Vary: 'Origin',
     'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400',
@@ -62,10 +64,10 @@ export function preflight(request) {
 
 export async function models(request) {
   const origin = checkOrigin(request);
-  if (origin === null) return reply(403, 'This site may not use this relay.');
-  if (!process.env.OPENROUTER_API_KEY) return reply(503, 'The cloud models are not set up yet.', origin);
+  if (origin === null) return fail(403, 'This site may not use this relay.');
+  if (!process.env.OPENROUTER_API_KEY) return fail(503, 'The cloud models are not set up yet.', origin);
   const res = await fetch(`${UPSTREAM}/models`).catch(() => null);
-  if (!res?.ok) return reply(502, 'The model service did not answer.', origin);
+  if (!res?.ok) return fail(502, 'The model service did not answer.', origin);
   const { data } = await res.json();
   const free = data.filter(m => m.id.endsWith(':free') && m.architecture?.output_modalities?.includes('text') !== false)
     .map(m => ({ id: m.id, name: m.name, context_length: m.context_length }));
@@ -74,17 +76,17 @@ export async function models(request) {
 
 export async function chat(request) {
   const origin = checkOrigin(request);
-  if (origin === null) return reply(403, 'This site may not use this relay.');
+  if (origin === null) return fail(403, 'This site may not use this relay.');
   const key = process.env.OPENROUTER_API_KEY;
-  if (!key) return reply(503, 'The cloud models are not set up yet.', origin);
-  if (tooMany(request.headers.get('x-real-ip') ?? 'unknown')) return reply(429, 'Too many requests. Wait a minute.', origin);
+  if (!key) return fail(503, 'The cloud models are not set up yet.', origin);
+  if (tooMany(request.headers.get('x-real-ip') ?? 'unknown')) return fail(429, 'Too many requests. Wait a minute.', origin);
   let body;
   try {
     const text = await request.text();
-    if (text.length > MAX_BODY) return reply(413, 'The conversation is too long. Use /compact.', origin);
+    if (text.length > MAX_BODY) return fail(413, 'The conversation is too long. Use /compact.', origin);
     body = cleanRequest(JSON.parse(text));
   } catch (e) {
-    return reply(400, e instanceof SyntaxError ? 'Not valid JSON.' : e.message, origin);
+    return fail(400, e instanceof SyntaxError ? 'Not valid JSON.' : e.message, origin);
   }
   let res;
   try {
@@ -93,12 +95,12 @@ export async function chat(request) {
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Burrow' },
     });
   } catch {
-    return reply(502, 'The model service did not answer.', origin);
+    return fail(502, 'The model service did not answer.', origin);
   }
-  if (res.status === 429) return reply(429, 'This free model is busy or today\'s shared limit is used up. Try another model.', origin);
+  if (res.status === 429) return fail(429, 'This free model is busy or today\'s shared limit is used up. Try another model.', origin);
   if (!res.ok) {
     console.error('OpenRouter', res.status, (await res.text()).slice(0, 300)); // may mention the account: log, do not forward
-    return reply(502, 'The model service refused the request. Try another model.', origin);
+    return fail(502, 'The model service refused the request. Try another model.', origin);
   }
   return reply(200, res.body, origin, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
 }

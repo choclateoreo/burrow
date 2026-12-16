@@ -31,3 +31,12 @@ test('origins, missing key, upstream errors and rate limit', async t => {
   for (let i = 0; i < 16; i++) codes.push((await chat(post(ok, { 'x-real-ip': '3' }))).status);
   assert.deepEqual(codes.slice(-2), [200, 429]);
 });
+
+test('the model list has the shape the website expects, free models only', async t => {
+  process.env.OPENROUTER_API_KEY = 'placeholder';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [
+    { id: 'a/b:free', name: 'B', context_length: 1000, pricing: {} }, { id: 'a/paid', name: 'P' }] }));
+  const res = await models(new Request('https://relay.test/'));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { data: [{ id: 'a/b:free', name: 'B', context_length: 1000 }] });
+});

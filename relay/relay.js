@@ -5,6 +5,8 @@ const FREE = /^[\w.-]+\/[\w.-]+:free$/;
 // Free models are often full. OpenRouter tries these, in order, when the chosen one cannot answer.
 // shortcut: a fixed list, update it when either model leaves the free tier.
 const BACKUPS = ['meta/muse-ember-1.1:free', 'nvidia/nemotron-3-ultra-550b-a55b:free'];
+// The owner's Groq key, if set, answers when OpenRouter cannot. Its free plan holds only a little text a minute.
+const GROQ = { url: 'https://api.groq.com/openai/v1/chat/completions', model: 'openai/gpt-oss-120b', maxChars: 15_000, maxTokens: 2000 };
 const MAX_BODY = 400_000;
 const MAX_TOKENS = 8192;
 const PER_MINUTE = 15;
@@ -57,6 +59,18 @@ export function cleanRequest(input) {
   };
 }
 
+// Returns a good Groq reply, or null to keep the OpenRouter answer.
+async function askGroq({ messages, max_tokens }, signal) {
+  const key = process.env.GROQ_API_KEY;
+  if (!key || messages.reduce((n, m) => n + m.content.length, 0) > GROQ.maxChars) return null;
+  const res = await fetch(GROQ.url, {
+    method: 'POST', signal, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: GROQ.model, messages, max_tokens: Math.min(max_tokens, GROQ.maxTokens), stream: true }),
+  }).catch(() => null);
+  if (res && !res.ok) console.error('Groq', res.status, (await res.text()).slice(0, 300));
+  return res?.ok ? res : null;
+}
+
 export function preflight(request) {
   const origin = checkOrigin(request);
   if (origin === null) return fail(403, 'This site may not use this relay.');
@@ -105,6 +119,7 @@ export async function chat(request) {
   } catch {
     return fail(502, 'The model service did not answer.', origin);
   }
+  if (!res.ok) res = await askGroq(body, request.signal) ?? res;
   if (res.status === 429) {
     const why = await res.text();
     console.error('OpenRouter 429', why.slice(0, 300));

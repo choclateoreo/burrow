@@ -59,3 +59,18 @@ test('the daily limit is named, so the app does not wait for it', async t => {
   t.mock.method(globalThis, 'fetch', async () => new Response('{"error":{"message":"Rate limit exceeded: free-models-per-day"}}', { status: 429 }));
   assert.match(await (await chat(post({ model: 'a/b:free', messages }, { 'x-real-ip': '10' }))).text(), /used up for today/);
 });
+
+test('the Groq key answers when OpenRouter cannot, and stays on the server', async t => {
+  process.env.OPENROUTER_API_KEY = 'placeholder';
+  process.env.GROQ_API_KEY = 'groq-placeholder';
+  t.after(() => delete process.env.GROQ_API_KEY);
+  t.mock.method(console, 'error', () => {});
+  const upstream = t.mock.method(globalThis, 'fetch', async url => url.includes('groq')
+    ? new Response('data: [DONE]\n\n') : new Response('{}', { status: 429 }));
+  const res = await chat(post({ model: 'a/b:free', messages }, { 'x-real-ip': '20' }));
+  assert.equal(res.status, 200);
+  assert.doesNotMatch(await res.text(), /placeholder/);
+  assert.equal(upstream.mock.calls.at(-1).arguments[1].headers.Authorization, 'Bearer groq-placeholder');
+  const long = [{ role: 'user', content: 'x'.repeat(20_000) }];
+  assert.equal((await chat(post({ model: 'a/b:free', messages: long }, { 'x-real-ip': '21' }))).status, 429);
+});

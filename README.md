@@ -150,6 +150,11 @@ Tests: `npm test` in `desktop/`. [ARCHITECTURE.md](ARCHITECTURE.md) explains how
 
 [MIT](LICENSE). The bundled WebLLM library is Apache 2.0; see `web/vendor/web-llm.LICENSE`.
 
+## Shared Groq backup (site owner)
+
+Add `GROQ_API_KEY` to the Vercel project and redeploy. When the free models cannot answer, the relay uses it
+for short conversations. The key never reaches visitors.
+
 ## More free models with your own keys
 
 Paste several keys into **Settings > API keys**, separated by commas. Burrow tells OpenRouter, Groq, Gemini,

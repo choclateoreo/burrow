@@ -10,12 +10,12 @@ const keyOf = m => `${m.provider}:${m.id}`;
 const gigabytes = n => `${(n / 1e9).toFixed(1)} GB`;
 
 export function modelPicker(setStatus) {
-  let models = [], llm = null, llmKey = '';
+  let models = [], loadedKey = '';
   const selected = () => models.find(m => keyOf(m) === $('model').value);
 
   function changed() {
     const model = selected();
-    $('load').hidden = !model || model.provider !== 'browser' || llmKey === keyOf(model);
+    $('load').hidden = !model || model.provider !== 'browser' || loadedKey === keyOf(model);
   }
 
   async function refresh() {
@@ -23,7 +23,7 @@ export function modelPicker(setStatus) {
     $('no-gpu').hidden = gpu;
     const found = await listModels(getSettings());
     models = found.filter(m => (gpu || m.provider !== 'browser') && !/embed/i.test(m.id));
-    llm = null; llmKey = ''; // the address or key may have changed
+    loadedKey = ''; // the address or key may have changed
     $('model').replaceChildren(...Object.entries(GROUPS).map(([provider, label]) => {
       const group = models.filter(m => m.provider === provider);
       return group.length ? el('optgroup', { label }, ...group.map(m =>
@@ -41,25 +41,27 @@ export function modelPicker(setStatus) {
     return found.errors;
   }
 
-  // Stopping only stops the wait: a browser model keeps loading, and the next call picks that load up.
-  async function ensure(signal) {
-    const model = selected();
+  // Each chat keeps its own model, so the caller says which. Stopping only stops the wait:
+  // a browser model keeps loading, and the next call picks that load up.
+  async function ensure(key, signal, report = setStatus) {
+    const model = models.find(m => keyOf(m) === key) ?? selected();
     if (!model) throw new Error('There is no model to use yet. Open Settings to add an API key or connect Ollama.');
-    if (llmKey !== keyOf(model)) {
-      setStatus(`Loading ${model.label}`);
-      const ready = await abortable(createLLM(model, getSettings(), setStatus, signal), signal);
-      llm = ready;
-      llmKey = keyOf(model);
-      changed();
-      return ready; // another load may replace llm before the caller continues
-    }
+    if (model.provider === 'browser' && loadedKey !== keyOf(model)) report(`Loading ${model.label}`);
+    const llm = await abortable(createLLM(model, getSettings(), report, signal), signal);
+    if (model.provider === 'browser') { loadedKey = keyOf(model); changed(); }
     return llm;
   }
 
-  $('model').onchange = () => { save('model', $('model').value); changed(); };
+  // Shows a chat's model in the list, if it is still available.
+  function choose(key) {
+    if (models.some(m => keyOf(m) === key)) $('model').value = key;
+    changed();
+  }
+
+  $('model').addEventListener('change', () => { save('model', $('model').value); changed(); });
   $('load').onclick = async () => {
     $('load').disabled = true;
-    try { await ensure(); setStatus('Model ready'); } catch (e) { setStatus(e.message); } finally { $('load').disabled = false; }
+    try { await ensure($('model').value); setStatus('Model ready'); } catch (e) { setStatus(e.message); } finally { $('load').disabled = false; }
   };
-  return { refresh, ensure };
+  return { refresh, ensure, choose };
 }

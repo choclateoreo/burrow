@@ -17,89 +17,106 @@
 <body>
 <a class="skip" href="#input">Skip to message box</a>
 
-<header>
-  <h1><img src="icon.svg" alt="" width="22" height="22">Burrow</h1>
-  <div class="pickers">
-    <label class="pick model"><span>Model</span><select id="model"><option value="">Looking for models…</option></select></label>
-    <button id="load" type="button" hidden>Load</button>
-    <label class="pick"><span>Effort</span><select id="effort"></select></label>
-    <label class="pick"><span>Permissions</span><select id="mode"></select></label>
-  </div>
-  <nav aria-label="Tools">
-    <a id="download" target="_blank" rel="noopener" hidden>Get the app</a>
-    <button id="open-skills" type="button">Skills</button>
-    <button id="open-settings" type="button">Settings</button>
-    <button id="toggle-files" type="button" aria-expanded="false" aria-controls="files">Files</button>
+<div id="app">
+  <nav id="sidebar" aria-label="Chats">
+    <h1><img src="icon.svg" alt="" width="20" height="20">Burrow</h1>
+    <button id="new-chat" type="button" class="row">+ New chat <kbd>Alt N</kbd></button>
+    <ul id="sessions"></ul>
+    <div class="foot">
+      <a id="download" class="row" target="_blank" rel="noopener" hidden>Get the app</a>
+      <button id="open-skills" type="button" class="row">Skills</button>
+      <button id="open-settings" type="button" class="row">Settings</button>
+    </div>
   </nav>
-</header>
+  <div id="shade" hidden></div>
 
-<main>
-  <section id="chat" aria-label="Conversation">
+  <main id="chat" aria-label="Conversation">
+    <header>
+      <button id="toggle-sidebar" type="button" class="icon" aria-controls="sidebar" aria-expanded="true" aria-label="Chats">☰</button>
+      <h2 id="title">New chat</h2>
+      <button id="toggle-side" type="button" class="icon" aria-controls="side" aria-expanded="false" aria-label="Side panel">◨</button>
+    </header>
+
     <div id="scroll" tabindex="0" role="region" aria-label="Messages">
       <div id="empty">
+        <p class="hero" aria-hidden="true">✻</p>
         <h2>What are we building?</h2>
-        <p>Burrow reads, writes and checks code with a free, open model. There is no account. Choose where the model runs:</p>
-        <p id="no-gpu" class="warn" hidden>This browser has no WebGPU, so it cannot run a model by itself. Use Ollama or an API key instead.</p>
-        <dl>
-          <dt data-cloud hidden>In the cloud</dt>
-          <dd data-cloud hidden>Works on any device, with nothing to install. Pick a model from the “Cloud” group. Everyone shares one free daily limit. Your messages and the files Burrow reads go to OpenRouter and the model’s host, which may keep them, so leave out anything private.</dd>
-          <dt>In this browser</dt>
-          <dd>Pick a model from the “In this browser” group above. It downloads once when you press Load or send a message, then runs on your own graphics card and stays private. The size is shown beside each name.</dd>
-          <dt>With Ollama</dt>
-          <dd>Install Ollama on your computer and pull a coding model. Burrow finds it by itself. This is the best choice for larger models. <button class="link" type="button" data-settings>Set it up</button></dd>
-          <dt>With an API key</dt>
-          <dd>OpenRouter and similar services run open models for you, some at no cost. Your messages and files go to that service. <button class="link" type="button" data-settings>Add a key</button></dd>
-        </dl>
-        <h3>Something to start with</h3>
+        <p>Burrow reads, writes and checks code with free, open models. No account needed.</p>
+        <p id="no-gpu" class="warn" hidden>This browser cannot run a model by itself, so use a cloud model, Ollama or an API key.</p>
         <ul id="starters"></ul>
+        <details class="help">
+          <summary>Where does the model run?</summary>
+          <dl>
+            <dt data-cloud hidden>In the cloud</dt>
+            <dd data-cloud hidden>Works on any device. Everyone shares one free daily limit. Your messages and the files Burrow reads go to OpenRouter and the model’s host, which may keep them, so leave out anything private.</dd>
+            <dt>In this browser</dt>
+            <dd>Downloads once, then runs on your own graphics card and stays private.</dd>
+            <dt>With Ollama</dt>
+            <dd>The best choice for larger models on your own computer. <button class="link" type="button" data-settings>Set it up</button></dd>
+            <dt>With an API key</dt>
+            <dd>Use OpenRouter or a similar service with your own key. <button class="link" type="button" data-settings>Add a key</button></dd>
+          </dl>
+        </details>
       </div>
       <div id="log"></div>
-    </div>
-
-    <div id="progress" hidden>
-      <div id="plan"></div>
-      <div id="todo"></div>
+      <div id="stream" class="entry reply" hidden><span class="dot" aria-hidden="true">⏺</span><div></div></div>
+      <div id="spinner" hidden><span class="star" aria-hidden="true">✻</span> <span class="word">Working…</span> <span class="detail"></span></div>
     </div>
 
     <form id="composer">
+      <button id="progress" type="button" hidden></button>
       <p id="status" role="status" aria-live="polite"></p>
       <ul id="commands" role="listbox" aria-label="Commands" hidden></ul>
-      <textarea id="input" rows="2" aria-label="Message" aria-autocomplete="list" aria-controls="commands" aria-describedby="hint" placeholder="Describe a change, or type / for commands"></textarea>
-      <div class="actions">
-        <span id="hint">Enter sends, Shift+Enter adds a line</span>
-        <button id="workflow" type="button" aria-pressed="false" title="Plan the task, give each step to a fresh agent, then review the result">Workflow</button>
-        <button id="stop" type="button" hidden>Stop</button>
-        <button id="send" type="submit" class="primary">Send</button>
+      <div class="box">
+        <textarea id="input" rows="1" aria-label="Message" aria-autocomplete="list" aria-controls="commands" placeholder="Describe a change, or type / for commands"></textarea>
+        <div class="controls">
+          <label class="chip"><span class="sr">Permissions</span><select id="mode"></select></label>
+          <label class="chip model"><span class="sr">Model</span><select id="model"><option value="">Looking for models…</option></select></label>
+          <button id="load" type="button" class="chip" hidden>Load</button>
+          <label class="chip"><span class="sr">Effort</span><select id="effort"></select></label>
+          <button id="workflow" type="button" class="chip" aria-pressed="false" title="Plan the task, give each step to a fresh agent, then review the result">Workflow</button>
+          <span class="grow"></span>
+          <span id="ring" role="img" aria-label="Context used: 0%" title="Context used"></span>
+          <button id="stop" type="button" class="round" aria-label="Stop" hidden>■</button>
+          <button id="send" type="submit" class="round primary" aria-label="Send">↑</button>
+        </div>
       </div>
     </form>
-  </section>
+  </main>
 
-  <aside id="files" aria-label="Files" hidden>
-    <div class="bar">
-      <strong id="ws-name">Browser workspace</strong>
-      <button id="open-folder" type="button" hidden>Open folder</button>
-      <button id="close-files" type="button">Close</button>
-    </div>
-    <div id="tree"></div>
-    <div id="viewer" hidden>
-      <div class="bar">
-        <strong id="file-name"></strong>
-        <button id="preview" type="button" aria-pressed="false" hidden>Preview</button>
-        <button id="save-file" type="button">Download</button>
+  <aside id="side" aria-label="Side panel" hidden>
+    <div id="resize" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0"></div>
+    <div class="tabs">
+      <div id="tablist" role="tablist">
+        <button id="tab-files" type="button" role="tab" aria-controls="panel-files">Files</button>
+        <button id="tab-changes" type="button" role="tab" aria-controls="panel-changes">Changes</button>
+        <button id="tab-preview" type="button" role="tab" aria-controls="panel-preview">Preview</button>
+        <button id="tab-tasks" type="button" role="tab" aria-controls="panel-tasks">Tasks</button>
+        <span id="tab-line" aria-hidden="true"></span>
       </div>
-      <div id="file-body"></div>
+      <button id="close-side" type="button" class="icon" aria-label="Close the side panel">✕</button>
     </div>
-  </aside>
-</main>
 
-<dialog id="confirm" aria-labelledby="confirm-title">
-  <h2 id="confirm-title"></h2>
-  <div id="confirm-body" tabindex="0" role="region" aria-label="Details"></div>
-  <form method="dialog" class="actions">
-    <button value="deny" autofocus>Deny</button>
-    <button value="allow" class="primary">Allow</button>
-  </form>
-</dialog>
+    <section id="panel-files" role="tabpanel" aria-labelledby="tab-files">
+      <div class="bar"><strong id="ws-name">Browser workspace</strong><button id="open-folder" type="button" hidden>Open folder</button></div>
+      <div id="tree"></div>
+      <div id="viewer" hidden>
+        <div class="bar">
+          <strong id="file-name"></strong>
+          <button id="preview" type="button" hidden>Preview</button>
+          <button id="save-file" type="button">Download</button>
+        </div>
+        <div id="file-body"></div>
+      </div>
+    </section>
+    <section id="panel-changes" role="tabpanel" aria-labelledby="tab-changes" tabindex="0" hidden></section>
+    <section id="panel-preview" role="tabpanel" aria-labelledby="tab-preview" hidden>
+      <div class="bar" id="preview-bar" hidden><label class="grow"><span class="sr">Page</span><select id="preview-file"></select></label></div>
+      <div id="preview-body"></div>
+    </section>
+    <section id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" tabindex="0" hidden></section>
+  </aside>
+</div>
 
 <dialog id="settings" aria-labelledby="settings-title">
   <form method="dialog">
@@ -109,6 +126,7 @@
     <label>API address<input id="apiUrl" type="url" required></label>
     <label>API key<input id="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
     <p class="note">The key stays in this browser. It is sent only to the API address above.</p>
+    <label class="check"><input id="sound" type="checkbox"> Play a sound when a task finishes</label>
     <div class="actions"><button id="settings-cancel" type="button">Cancel</button><button value="save" class="primary">Save</button></div>
   </form>
 </dialog>

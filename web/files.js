@@ -32,8 +32,9 @@ export async function inlineAssets(html, path, fs) {
   return `<!doctype html>\n${doc.documentElement.outerHTML}`;
 }
 
-export function filesPanel(getFs) {
-  let current = null, previewing = false;
+// The Files tab: tree, viewer and download. HTML files open in the Preview tab.
+export function filesPanel(getFs, onPreview) {
+  let current = null;
 
   async function showFile(path) {
     current = path;
@@ -43,14 +44,7 @@ export function filesPanel(getFs) {
     $('viewer').hidden = false;
     $('file-name').textContent = path;
     $('preview').hidden = !/\.html?$/i.test(path);
-    previewing &&= !$('preview').hidden;
-    $('preview').setAttribute('aria-pressed', previewing);
-    if (!previewing) { $('file-body').replaceChildren(el('pre', {}, text)); return; }
-    const html = await inlineAssets(text, path, getFs());
-    const frame = el('iframe', { title: `Preview of ${path}`, sandbox: 'allow-scripts', src: 'sandbox.html' });
-    // Once only: the preview itself triggers load again.
-    frame.addEventListener('load', () => frame.contentWindow.postMessage({ type: 'preview', html }, '*'), { once: true });
-    $('file-body').replaceChildren(frame);
+    $('file-body').replaceChildren(el('pre', {}, text));
   }
 
   async function refresh() {
@@ -67,22 +61,14 @@ export function filesPanel(getFs) {
     if (current && !paths.includes(current)) { current = null; $('viewer').hidden = true; }
   }
 
-  const toggle = open => {
-    $('files').hidden = !open;
-    $('toggle-files').setAttribute('aria-expanded', open);
-    if (open) refresh();
-  };
-  $('toggle-files').onclick = () => toggle($('files').hidden);
-  $('close-files').onclick = () => { toggle(false); $('toggle-files').focus(); };
-  $('preview').onclick = () => { previewing = !previewing; showFile(current); };
+  $('preview').onclick = () => onPreview(current);
   $('save-file').onclick = async () => {
     const url = URL.createObjectURL(await getFs().blob(current));
     el('a', { href: url, download: current.split('/').pop() }).click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
   return {
-    toggle,
     async refresh() { await refresh(); if (current) await showFile(current); },
-    reset() { current = null; previewing = false; $('viewer').hidden = true; },
+    reset() { current = null; $('viewer').hidden = true; },
   };
 }

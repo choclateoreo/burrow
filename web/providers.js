@@ -1,5 +1,6 @@
 // Model backends: the shared cloud relay, WebLLM in the browser, a local Ollama server, or any OpenAI-compatible API.
 import { CLOUD_URL } from './config.js';
+import { abortable } from './workspace.js';
 
 const DEFAULTS = { ollamaUrl: 'http://localhost:11434', apiUrl: 'https://openrouter.ai/api/v1', apiKey: '' };
 
@@ -249,32 +250,42 @@ async function startBrowserModel(model, onProgress) {
   return engine;
 }
 
+// The engine generates one reply at a time and swapping models unloads it, so chats take turns.
+let turn = Promise.resolve();
+export function inTurn(job, signal) {
+  const run = turn.then(() => { signal?.throwIfAborted(); return job(); });
+  turn = run.catch(() => {});
+  return abortable(run, signal);
+}
+
 async function browserLLM(model, onProgress) {
-  await loadBrowserModel(model, onProgress);
+  await inTurn(() => loadBrowserModel(model, onProgress));
   return {
     contextTokens: BROWSER_CONTEXT,
-    async stream({ messages, maxTokens, signal, onDelta, onFinish }) {
-      signal?.throwIfAborted();
-      const engine = await loadBrowserModel(model, onProgress); // reloads after a switch or a lost GPU device
-      const interrupt = () => engine.interruptGenerate();
-      signal?.addEventListener('abort', interrupt);
-      let text = '', finish;
-      try {
-        const chunks = await engine.chat.completions.create({ messages, stream: true, max_tokens: maxTokens });
-        for await (const chunk of chunks) {
-          const delta = chunk.choices[0]?.delta?.content;
-          if (delta) { text += delta; onDelta?.(delta); }
-          finish = chunk.choices[0]?.finish_reason || finish;
-        }
-      } catch (e) {
-        if (/device|GPU|disposed/i.test(String(e))) loaded = null;
-        throw e;
-      } finally {
-        signal?.removeEventListener('abort', interrupt);
-      }
-      signal?.throwIfAborted();
-      onFinish?.(finish);
-      return text;
-    },
+    stream: options => inTurn(() => generate(options), options.signal),
   };
+
+  async function generate({ messages, maxTokens, signal, onDelta, onFinish }) {
+    signal?.throwIfAborted();
+    const engine = await loadBrowserModel(model, onProgress); // reloads after a switch or a lost GPU device
+    const interrupt = () => engine.interruptGenerate();
+    signal?.addEventListener('abort', interrupt);
+    let text = '', finish;
+    try {
+      const chunks = await engine.chat.completions.create({ messages, stream: true, max_tokens: maxTokens });
+      for await (const chunk of chunks) {
+        const delta = chunk.choices[0]?.delta?.content;
+        if (delta) { text += delta; onDelta?.(delta); }
+        finish = chunk.choices[0]?.finish_reason || finish;
+      }
+    } catch (e) {
+      if (/device|GPU|disposed/i.test(String(e))) loaded = null;
+      throw e;
+    } finally {
+      signal?.removeEventListener('abort', interrupt);
+    }
+    signal?.throwIfAborted();
+    onFinish?.(finish);
+    return text;
+  }
 }

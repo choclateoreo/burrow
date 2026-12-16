@@ -1,188 +1,133 @@
-import { runAgent, compact, EFFORT, MODES } from './core.js';
-import { runWorkflow } from './workflow.js';
-import { stripThinking } from './protocol.js';
-import { memoryWorkspace, folderWorkspace, desktopWorkspace, normalizePath } from './workspace.js';
-import { el, entryNode, markdown, steps } from './render.js';
-import { filesPanel } from './files.js';
-import { load, save, confirmTool, settingsDialog, skillsDialog, workspaceSkills, allSkills } from './dialogs.js';
+// Wires the chats, the runner and the screen together.
+import { EFFORT, MODES } from './core.js';
+import { memoryWorkspace, folderWorkspace, desktopWorkspace } from './workspace.js';
+import { el } from './render.js';
+import { load, save, settingsDialog, skillsDialog, workspaceSkills, allSkills } from './dialogs.js';
 import { commandMenu } from './menu.js';
 import { modelPicker } from './models.js';
+import { newSession, loadSessions, indexedBackend } from './sessions.js';
+import { createRunner } from './run.js';
+import { chatView, drawSessions } from './view.js';
+import { sidePanes, TABS } from './panes.js';
+import { unlockSound, ping } from './sound.js';
 import { RELEASE_URL, CLOUD_URL } from './config.js';
 
 const $ = id => document.getElementById(id);
 const setStatus = text => { $('status').textContent = text; };
 
 let workspace = memoryWorkspace();
-let messages = load('messages', []); // what the model sees
-let log = load('log', []);           // what the person sees
 let projectSkills = [];
-let controller = null;               // set while the agent is working
-let undoable = new Map();            // path -> { before, after } for the latest turn
+let sessions = [];
+let current = newSession();
+let backend = indexedBackend();
+const drafts = new Map(); // chat id -> text typed but not sent
 
 const picker = modelPicker(setStatus);
-const files = filesPanel(() => workspace);
+const panes = sidePanes(() => workspace, () => current);
+const runner = createRunner({
+  getFs: () => workspace,
+  getSkills: async fs => allSkills(projectSkills = await workspaceSkills(fs)),
+  makeLLM: (session, signal, report) => picker.ensure(session.model, signal, report),
+  save: async session => { if (sessions.includes(session) && session.log.length) await backend.put(session); },
+  notify,
+});
+const view = chatView({ answer: runner.answer, getRun: runner.state });
 
-// ---- Conversation ----
+const listSessions = () => drawSessions(sessions, {
+  current, getRun: runner.state, select, remove,
+  rename: (session, title) => {
+    session.title = title;
+    $('sessions').replaceChildren();
+    listSessions();
+    if (session === current) $('title').textContent = title || 'New chat';
+    if (session.log.length) backend.put(session).catch(() => setStatus('The name could not be saved.'));
+  },
+});
 
-const atBottom = () => $('scroll').scrollHeight - $('scroll').scrollTop - $('scroll').clientHeight < 80;
-function append(node) {
-  const follow = atBottom();
-  $('log').append(node);
-  if (follow) $('scroll').scrollTop = $('scroll').scrollHeight;
-  return node;
-}
-function addEntry(entry) {
-  log.push(entry);
-  $('empty').hidden = true;
-  return append(entryNode(entry));
-}
-const notice = (text, bad = false) => addEntry({ kind: 'notice', text, bad });
-
-function persist() {
-  try {
-    save('messages', messages);
-    // Long outputs are only needed by the model, so the visible copy is shortened.
-    save('log', log.slice(-300).map(e => e.output?.length > 2000 ? { ...e, output: `${e.output.slice(0, 2000)}\n[shortened]` } : e));
-  } catch { setStatus('Browser storage is full, so this conversation will not be remembered. Use /compact or /clear.'); }
-}
-
-function clear() {
-  messages = []; log = []; undoable = new Map();
-  $('log').replaceChildren();
-  $('plan').replaceChildren(); $('todo').replaceChildren();
-  $('progress').hidden = true;
-  $('empty').hidden = false;
-  persist();
-}
-
-// Shows streamed text right away. Half-written tool calls are announced instead of shown.
-function liveReply() {
-  let raw = '', node = null, queued = false;
-  const draw = () => {
-    queued = false;
-    if (!raw) return;
-    const seen = stripThinking(raw);
-    const call = seen.lastIndexOf('<tool name="');
-    setStatus(!seen ? 'Thinking' : call >= 0 ? `Preparing ${/<tool name="(\w*)/.exec(seen.slice(call))[1].replace('_', ' ')}` : 'Answering');
-    const text = seen.split('<tool name="')[0].trim();
-    if (!text) return;
-    const follow = atBottom();
-    node ??= append(el('div', { className: 'reply live' }));
-    node.replaceChildren(markdown(text));
-    if (follow) $('scroll').scrollTop = $('scroll').scrollHeight;
-  };
-  return {
-    add(text) { raw += text; if (!queued) { queued = true; requestAnimationFrame(draw); } },
-    end() { raw = ''; node?.remove(); node = null; },
-  };
-}
-
-function eventHandler(live) {
-  const open = new Map();
-  return e => {
-    if (e.type === 'delta') live.add(e.text);
-    else if (e.type === 'message') { live.end(); if (e.text) addEntry({ kind: 'text', text: e.text, agent: e.agent }); }
-    else if (e.type === 'notice') notice(e.text);
-    else if (e.type === 'tool') {
-      const entry = { kind: 'tool', name: e.name, args: e.args, agent: e.agent, state: 'running' };
-      open.set(e.id, { entry, node: addEntry(entry) });
-      setStatus('Working');
-    } else if (e.type === 'result') {
-      const { entry, node } = open.get(e.id);
-      Object.assign(entry, { state: e.ok ? 'ok' : 'failed', output: e.text });
-      node.replaceWith(entryNode(entry));
-      if (['write_file', 'edit_file', 'delete_file', 'run_command'].includes(entry.name) && !$('files').hidden) files.refresh();
-      setStatus('Waiting for the model');
-    } else if (e.type === 'plan' || (e.type === 'todo' && !e.agent)) {
-      $('progress').hidden = false;
-      $(e.type).replaceChildren(...steps(e.type === 'plan' ? 'Workflow' : 'To do', e.type === 'plan' ? e.steps : e.items));
-    }
-  };
-}
-
-// Remembers what each file held before this turn, so /undo can restore it.
-function recording(fs) {
-  const change = async (path, after, action) => {
-    path = normalizePath(path); // ./a and a are the same file
-    const before = undoable.has(path) ? undoable.get(path).before : await fs.read(path).catch(() => null);
-    await action();
-    undoable.set(path, { before, after });
-  };
-  return { ...fs, // methods that use `this` keep working because they are called on fs
-    list: () => fs.list(), read: path => fs.read(path),
-    write: (path, text) => change(path, text, () => fs.write(path, text)),
-    remove: path => change(path, null, () => fs.remove(path)) };
-}
-
-async function undo() {
-  if (!undoable.size) return notice('There is nothing to undo.');
-  const restored = [], skipped = [];
-  for (const [path, { before, after }] of undoable) {
-    const now = await workspace.read(path).catch(() => null);
-    if (now !== after) { skipped.push(path); continue; } // someone else changed it since
-    if (before === null) { if (now !== null) await workspace.remove(path); } else await workspace.write(path, before);
-    restored.push(path);
+function notify(session, event) {
+  const visible = session === current;
+  if (event.type === 'end') {
+    session.unread = !visible;
+    if (!event.stopped && load('sound', true)) ping(event.ok);
   }
-  undoable = new Map();
-  notice(`Restored: ${restored.join(', ') || 'nothing'}.${skipped.length ? ` Left alone because they changed since: ${skipped.join(', ')}.` : ''} Effects of commands are not undone.`);
-  if (restored.length) messages.push({ role: 'user', content: `I undid your last changes to: ${restored.join(', ')}. Read them again before editing.` }, { role: 'assistant', content: 'Understood.' });
-  files.refresh();
+  if (['start', 'end', 'approval', 'add'].includes(event.type)) listSessions();
+  if (!visible) return;
+  if (event.type === 'add') view.add(event.entry);
+  else if (event.type === 'change') {
+    view.change(event.entry);
+    if (event.entry.state === 'ok') panes.refresh();
+  } else if (event.type === 'stream') view.stream();
+  else if (event.type === 'status') view.status();
+  else if (event.type === 'progress') { view.progress(); panes.refresh(); }
+  else if (event.type === 'approval') view.controls();
+  else if (event.type === 'start') view.controls();
+  else if (event.type === 'end') { view.end(); panes.refresh(); }
 }
 
-// Runs one job with the stop button active. Whatever happens, the page ends up usable again.
-async function busy(job) {
-  if (controller) return;
-  controller = new AbortController();
-  $('stop').hidden = false; $('send').hidden = true;
-  const live = liveReply();
-  try {
-    const llm = await picker.ensure(controller.signal);
-    setStatus('Waiting for the model');
-    await job(llm, controller.signal, eventHandler(live));
-    setStatus('');
-  } catch (e) {
-    setStatus('');
-    if (controller.signal.aborted) notice('Stopped.');
-    else notice(e.message || String(e), true);
-  } finally {
-    live.end();
-    for (const entry of log) if (entry.state === 'running') entry.state = 'stopped';
-    controller = null;
-    $('stop').hidden = true; $('send').hidden = false;
-    persist();
-  }
+// ---- Chats ----
+
+function select(session) {
+  drafts.set(current.id, $('input').value);
+  current = session;
+  current.unread = false;
+  $('input').value = drafts.get(current.id) ?? '';
+  grow();
+  $('mode').value = current.mode;
+  $('effort').value = current.effort;
+  $('workflow').setAttribute('aria-pressed', current.workflow);
+  picker.choose(current.model);
+  view.show(current);
+  listSessions();
+  panes.refresh();
+  closeDrawer();
 }
+
+function create() {
+  let session = sessions.find(s => !s.log.length && !runner.state(s.id));
+  if (!session) {
+    session = newSession({ model: $('model').value, mode: load('mode', 'ask'), effort: load('effort', 'medium') });
+    sessions.unshift(session);
+  }
+  select(session);
+  $('input').focus();
+}
+
+async function remove(session) {
+  runner.stop(session.id);
+  sessions.splice(sessions.indexOf(session), 1);
+  drafts.delete(session.id);
+  await backend.delete(session.id).catch(() => setStatus('The chat could not be deleted from storage.'));
+  if (session !== current) return listSessions();
+  if (sessions.length) select(sessions[0]); else create();
+}
+
+// ---- Sending and commands ----
+
+const note = (text, bad) => { runner.notice(current, text, bad); backend.put(current).catch(() => {}); };
 
 function work(prompt, shown, workflow) {
-  return busy(async (llm, signal, onEvent) => {
-    addEntry({ kind: 'user', text: shown });
-    $('input').value = '';
-    $('progress').hidden = true; $('plan').replaceChildren(); $('todo').replaceChildren();
-    undoable = new Map();
-    projectSkills = await workspaceSkills(workspace);
-    const options = {
-      llm, signal, onEvent, messages, fs: recording(workspace), skills: allSkills(projectSkills),
-      effort: $('effort').value, mode: $('mode').value, confirm: request => confirmTool(request, signal),
-    };
-    messages.push({ role: 'user', content: prompt });
-    if (!workflow) return void await runAgent(options);
-    const context = messages.length > 1 ? (await compact({ llm, messages: messages.slice(0, -1), signal }))[0].content : '';
-    const { text } = await runWorkflow({ ...options, task: context ? `${prompt}\n\n${context}` : prompt });
-    messages.push({ role: 'assistant', content: text });
-    addEntry({ kind: 'text', text });
-  });
+  current.model = $('model').value;
+  $('input').value = '';
+  grow();
+  return runner.send(current, { prompt, shown, workflow });
 }
 
-// ---- Commands ----
-
 const COMMANDS = {
-  help: ['Show what you can type', () => notice(`${menuItems().map(i => `/${i.name}  ${i.description}`).join('\n')}`)],
-  workflow: ['Split a big task between several agents', task => task ? work(task, `/workflow ${task}`, true) : notice('Describe the task after /workflow.')],
-  clear: ['Start a new conversation; files stay', () => clear()],
-  compact: ['Shorten the conversation the model has to remember', () => messages.length
-    ? busy(async (llm, signal) => { messages = await compact({ llm, messages, signal }); notice('The conversation was summarised.'); })
-    : notice('There is nothing to shorten yet.')],
-  undo: ['Restore the files changed in the last turn', undo],
+  help: ['Show what you can type', () => note(menuItems().map(i => `/${i.name}  ${i.description}`).join('\n'))],
+  workflow: ['Split a big task between several agents', task => task ? work(task, `/workflow ${task}`, true) : note('Describe the task after /workflow.')],
+  new: ['Start another chat; this one keeps going', () => create()],
+  clear: ['Empty this chat; files stay', () => {
+    if (runner.state(current.id)) return note('Stop this chat before clearing it.');
+    Object.assign(current, newSession(), { id: current.id, model: current.model, mode: current.mode, effort: current.effort });
+    backend.delete(current.id).catch(() => {});
+    view.show(current); listSessions(); panes.refresh();
+  }],
+  compact: ['Shorten the conversation the model has to remember', () => {
+    if (!current.messages.length) return note('There is nothing to shorten yet.');
+    current.model = $('model').value;
+    return runner.shorten(current);
+  }],
+  undo: ['Restore the files this chat changed in its last turn', async () => { await runner.undo(current); panes.refresh(); }],
   effort: [`Set the effort: ${Object.keys(EFFORT).join(', ')}`, value => choose('effort', value)],
   mode: [`Set permissions: ${MODES.join(', ')}`, value => choose('mode', value)],
   skills: ['See, add and edit skills', () => openSkills()],
@@ -195,71 +140,126 @@ const menuItems = () => [
 
 function choose(id, value) {
   const option = [...$(id).options].find(o => o.value === value);
-  if (!option) return notice(`Choose one of: ${[...$(id).options].map(o => o.value).join(', ')}.`);
+  if (!option) return note(`Choose one of: ${[...$(id).options].map(o => o.value).join(', ')}.`);
   $(id).value = value;
-  save(id, value);
-  notice(`${id === 'mode' ? 'Permissions' : 'Effort'}: ${option.textContent}.`);
+  $(id).dispatchEvent(new Event('change'));
+  note(`${id === 'mode' ? 'Permissions' : 'Effort'}: ${option.textContent}.`);
 }
 
 async function submit() {
   const text = $('input').value.trim();
-  if (!text || controller) return;
+  if (!text) return;
+  unlockSound();
   const [, name, rest] = /^\/([\w-]+)\s*([\s\S]*)$/.exec(text) ?? [];
-  const workflow = $('workflow').getAttribute('aria-pressed') === 'true';
-  if (!name) return work(text, text, workflow);
-  if (Object.hasOwn(COMMANDS, name)) {
-    if (name !== 'workflow') $('input').value = ''; // a workflow keeps its text until the model is ready
-    await COMMANDS[name][1](rest.trim());
-    return persist();
+  const busy = runner.state(current.id);
+  if (name && Object.hasOwn(COMMANDS, name)) {
+    if (busy && ['workflow', 'compact'].includes(name)) return setStatus('This chat is still working.');
+    if (name !== 'workflow') { $('input').value = ''; grow(); }
+    return COMMANDS[name][1](rest.trim());
   }
+  if (busy) return setStatus('This chat is still working. Press Esc to stop it, or start a new chat.');
+  if (!name) return work(text, text, current.workflow);
   const skill = allSkills(projectSkills).find(s => s.name === name);
-  if (!skill) return notice(`There is no command or skill called /${name}. Type / to see them all.`);
-  return work(`Follow this skill.\n\n${skill.body}\n\nRequest: ${rest || 'apply it to this workspace'}`, text, workflow);
+  if (!skill) return note(`There is no command or skill called /${name}. Type / to see them all.`);
+  return work(`Follow this skill.\n\n${skill.body}\n\nRequest: ${rest || 'apply it to this workspace'}`, text, current.workflow);
 }
 
-// ---- Start ----
+// ---- Page ----
 
-function fill(id, options, fallback) {
+const narrow = matchMedia('(max-width: 799.98px)');
+
+function sidebar(open) {
+  $('app').classList.toggle('closed', !open);
+  $('shade').hidden = !(open && narrow.matches);
+  $('toggle-sidebar').setAttribute('aria-expanded', open);
+  // A hidden drawer must not be reachable with Tab.
+  $('sidebar').inert = !open;
+}
+function closeDrawer() { if (narrow.matches) sidebar(false); }
+
+function grow() {
+  $('input').style.height = 'auto';
+  $('input').style.height = `${$('input').scrollHeight}px`;
+}
+
+function fill(id, options) {
   $(id).replaceChildren(...options.map(([value, label]) => el('option', { value }, label)));
-  const saved = load(id, fallback);
-  $(id).value = options.some(([value]) => value === saved) ? saved : fallback;
-  $(id).addEventListener('change', () => save(id, $(id).value));
+  $(id).addEventListener('change', () => { current[id] = $(id).value; save(id, $(id).value); });
 }
-fill('effort', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['max', 'Max']], 'medium');
-fill('mode', [['ask', 'Ask first'], ['edits', 'Allow edits'], ['auto', 'Allow everything'], ['plan', 'Plan only']], 'ask');
+fill('effort', [['low', 'Low effort'], ['medium', 'Medium effort'], ['high', 'High effort'], ['max', 'Max effort']]);
+fill('mode', [['ask', 'Ask first'], ['edits', 'Allow edits'], ['plan', 'Plan only'], ['auto', 'Allow everything']]);
+$('model').addEventListener('change', () => { current.model = $('model').value; });
 
-const openSkills = skillsDialog({ getWorkspaceSkills: () => projectSkills, onUse: skill => { $('input').value = `/${skill.name} `; $('input').focus(); } });
-settingsDialog(() => refreshModels());
+const openSkills = skillsDialog({
+  getWorkspaceSkills: () => projectSkills,
+  onUse: skill => { $('input').value = `/${skill.name} `; closeDrawer(); $('input').focus(); },
+});
+const refreshModels = () => picker.refresh().then(() => picker.choose(current.model)).catch(e => setStatus(e.message));
+settingsDialog(refreshModels);
 
 const menuKey = commandMenu($('input'), $('commands'), menuItems);
 $('input').addEventListener('keydown', event => {
   if (event.isComposing) return;
-  if (menuKey(event)) return event.preventDefault(); // else Enter adds a line and Tab leaves the box
+  if (menuKey(event)) { event.stopPropagation(); return event.preventDefault(); } // else Enter adds a line and Tab leaves the box
   // On a touch keyboard Enter is the only way to add a line; Send is right there.
   if (event.key === 'Enter' && !event.shiftKey && !matchMedia('(pointer: coarse)').matches) { event.preventDefault(); submit(); }
 });
+$('input').addEventListener('input', grow);
 $('composer').onsubmit = event => { event.preventDefault(); submit(); };
-$('stop').onclick = () => controller?.abort();
-$('workflow').onclick = () => $('workflow').setAttribute('aria-pressed', $('workflow').getAttribute('aria-pressed') !== 'true');
+$('stop').onclick = () => runner.stop(current.id);
+$('progress').onclick = () => panes.select('tasks');
+$('workflow').onclick = () => {
+  current.workflow = !current.workflow;
+  $('workflow').setAttribute('aria-pressed', current.workflow);
+};
+$('new-chat').onclick = create;
+$('toggle-sidebar').onclick = () => {
+  const open = $('app').classList.contains('closed');
+  sidebar(open);
+  if (!narrow.matches) save('sidebar', open);
+};
+$('shade').onclick = closeDrawer;
+narrow.onchange = () => sidebar(!narrow.matches && load('sidebar', true));
+
+addEventListener('keydown', event => {
+  if (event.defaultPrevented || document.querySelector('dialog[open]')) return;
+  const altOnly = event.altKey && !event.ctrlKey && !event.metaKey; // AltGr arrives as Ctrl+Alt
+  if (event.key === 'Escape') {
+    if (narrow.matches && !$('app').classList.contains('closed')) closeDrawer();
+    else runner.stop(current.id);
+  } else if (event.ctrlKey && event.key.toLowerCase() === 'o') {
+    setStatus(view.toggleExpanded() ? 'Showing all tool details' : 'Tool details folded');
+  } else if (altOnly && event.code === 'KeyN') create();
+  else if (altOnly && event.code === 'KeyM') {
+    const next = MODES.filter(m => m !== 'auto'); // never cycle into "allow everything" by accident
+    $('mode').value = next[(next.indexOf($('mode').value) + 1) % next.length];
+    $('mode').dispatchEvent(new Event('change'));
+    setStatus(`Permissions: ${$('mode').selectedOptions[0].textContent}`);
+  } else if (altOnly && /^Digit[1-4]$/.test(event.code)) panes.select(TABS[event.code.at(-1) - 1]);
+  else return;
+  event.preventDefault();
+});
 
 const STARTERS = [
   'Build a tip calculator as one HTML page, with large buttons that work on a phone',
   'Write a function that parses CSV with quoted fields, and test it',
   '/workflow Build a small to-do app with HTML, CSS and JavaScript files that remembers its items',
 ];
-$('starters').append(...STARTERS.map(text => el('li', {}, el('button', { type: 'button', className: 'link', onclick: () => { $('input').value = text; $('input').focus(); } }, text))));
+$('starters').append(...STARTERS.map(text => el('li', {}, el('button', {
+  type: 'button', onclick: () => { $('input').value = text; grow(); $('input').focus(); },
+}, text))));
 
 async function switchWorkspace(next, name) {
   workspace = next;
   $('ws-name').textContent = name;
-  undoable = new Map();
-  files.reset();
+  // Remembered file contents belong to the old folder.
+  for (const session of sessions) { session.original = new Map(); session.undo = new Map(); }
   projectSkills = await workspaceSkills(workspace);
-  files.refresh();
+  panes.reset();
 }
 $('open-folder').hidden = !window.burrow && !window.showDirectoryPicker;
 $('open-folder').onclick = async () => {
-  if (controller) return setStatus('Stop the current work before changing folders.');
+  if (runner.running()) return setStatus('Stop all chats before changing folders.');
   try {
     if (window.burrow) {
       const path = await window.burrow.pickFolder();
@@ -277,12 +277,23 @@ const isPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(n
 $('download').hidden = !RELEASE_URL || !!window.burrow || isPhone;
 $('download').href = /Windows/.test(navigator.userAgent) ? `${RELEASE_URL}/download/Burrow-Setup.exe` : RELEASE_URL;
 
-const refreshModels = () => picker.refresh().catch(e => setStatus(e.message));
-addEventListener('beforeunload', event => { if (controller) event.preventDefault(); });
+addEventListener('beforeunload', event => { if (runner.running()) event.preventDefault(); });
 
-for (const entry of log) append(entryNode(entry));
-$('empty').hidden = log.length > 0;
-$('scroll').scrollTop = $('scroll').scrollHeight;
+// The single conversation of earlier versions, kept in localStorage.
+const legacy = {
+  read: () => ({ messages: load('messages', []), log: load('log', []) }),
+  clear: () => { localStorage.removeItem('burrow.messages'); localStorage.removeItem('burrow.log'); },
+};
+
+sidebar(!narrow.matches && load('sidebar', true));
+panes.toggle(panes.open);
+try {
+  sessions = await loadSessions(backend, legacy);
+} catch {
+  backend = { put: async () => {}, delete: async () => {} };
+  setStatus('This browser will not store chats, so they last until the page is closed.');
+}
+if (sessions.length) select(sessions[0]); else create();
 refreshModels();
 workspaceSkills(workspace).then(found => { projectSkills = found; });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

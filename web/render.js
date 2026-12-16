@@ -1,4 +1,5 @@
 // Turns data into DOM nodes. Model output is untrusted, so it only ever becomes text, never HTML.
+import { diffLines, fold, counts } from './diff.js';
 
 export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -52,52 +53,84 @@ export function markdown(text) {
   return out;
 }
 
-// A line diff of the changed middle: equal lines at both ends are folded away.
 export function diff(before, after) {
-  const a = before === null || before === undefined ? [] : before.split('\n');
-  const b = after === null || after === undefined ? [] : after.split('\n');
-  let start = 0, end = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  while (end < a.length - start && end < b.length - start && a.at(-1 - end) === b.at(-1 - end)) end++;
-  const from = Math.max(0, start - 3);
-  const tail = a.slice(a.length - end, a.length - end + 3);
-  const line = (kind, mark) => text => el('span', { className: kind }, `${mark} ${text}\n`);
-  return el('pre', { className: 'diff' },
-    el('span', { className: 'note' }, `Line ${from + 1}\n`),
-    ...a.slice(from, start).map(line('same', ' ')),
-    ...a.slice(start, a.length - end).map(line('del', '-')),
-    ...b.slice(start, b.length - end).map(line('add', '+')),
-    ...tail.map(line('same', ' ')));
+  const all = diffLines(before, after);
+  if (all.length && all.every(r => r.kind === 'same')) return el('pre', { className: 'diff' }, el('span', { className: 'gap' }, '  The contents do not change.\n'));
+  const rows = fold(all);
+  const marks = { same: ' ', add: '+', del: '-' };
+  return el('pre', { className: 'diff' }, ...rows.map(r => r.kind === 'gap'
+    ? el('span', { className: 'gap' }, `  ⋯ ${r.lines} unchanged ${r.lines === 1 ? 'line' : 'lines'}\n`)
+    : el('span', { className: r.kind }, `${marks[r.kind]} ${r.text}\n`)));
 }
 
 const VERBS = {
-  list_files: 'List files', read_file: 'Read', search: 'Search', write_file: 'Write', edit_file: 'Edit', delete_file: 'Delete',
-  run_command: 'Run', run_js: 'Run JavaScript', todo: 'Update the to-do list', skill: 'Use skill', agent: 'Ask a helper',
+  list_files: 'List', read_file: 'Read', search: 'Search', write_file: 'Write', edit_file: 'Update', delete_file: 'Delete',
+  run_command: 'Run', run_js: 'RunJS', todo: 'UpdateTodos', skill: 'Skill', agent: 'Task',
 };
-const STATES = { running: 'running', ok: 'done', failed: 'failed' };
+const subject = args => String(args.path ?? args.command ?? args.pattern ?? args.name ?? args.task ?? '').split('\n')[0].slice(0, 120);
 
-export function toolTitle(name, args) {
-  const detail = args.path ?? args.command ?? args.pattern ?? args.name ?? args.task ?? '';
-  return `${VERBS[name] ?? name} ${detail.split('\n')[0].slice(0, 120)}`.trim();
+export const toolTitle = (name, args) => `${VERBS[name] ?? name}(${subject(args)})`;
+
+const lines = text => text ? text.replace(/\n$/, '').split('\n').length : 0;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// The one line shown under a tool call.
+export function toolSummary({ name, args, state, output }) {
+  if (state === 'running') return 'Running…';
+  if (state === 'asking') return 'Waiting for your approval';
+  if (state === 'stopped') return 'Stopped';
+  if (state === 'failed') return String(output ?? 'Failed').replace(/^Error: /, '').split('\n')[0].slice(0, 160);
+  if (name === 'read_file') return `Read ${plural(lines(output), 'line')}`;
+  if (name === 'write_file') return `Wrote ${plural(lines(args.content), 'line')}`;
+  if (name === 'edit_file') {
+    const { added, removed } = counts(diffLines(args.old ?? '', args.new ?? ''));
+    return `Added ${plural(added, 'line')}, removed ${plural(removed, 'line')}`;
+  }
+  if (name === 'list_files') return `Found ${plural(lines(output), 'file')}`;
+  if (name === 'search') return output === 'No matches' ? output : `Found ${plural(lines(output), 'match')}`.replace('matchs', 'matches');
+  if (name === 'run_command' || name === 'run_js') return String(output ?? '').split('\n')[0].slice(0, 160) || 'Done';
+  return 'Done';
+}
+
+function approval(entry, answer) {
+  const { name, args } = entry;
+  const what = args.command ?? args.code;
+  const question = name === 'run_command' ? 'Run this command?' : name === 'run_js' ? 'Run this code?'
+    : name === 'delete_file' ? `Delete ${args.path}?` : `${name === 'edit_file' ? 'Make this edit to' : 'Write'} ${args.path}?`;
+  return el('div', { className: 'approval', role: 'group', 'aria-label': question },
+    el('p', { className: 'question' }, question),
+    what ? el('pre', {}, what) : diff(entry.before, entry.after),
+    el('div', { className: 'actions' },
+      el('button', { type: 'button', className: 'deny', onclick: () => answer(false) }, 'No, deny'),
+      el('button', { type: 'button', className: 'primary allow', onclick: () => answer(true) }, 'Yes, allow')));
 }
 
 // One entry of the visible conversation. Entries are plain data so they can be stored.
-export function entryNode(entry) {
-  if (entry.kind === 'user') return el('div', { className: 'user' }, entry.text);
-  if (entry.kind === 'notice') return el('p', { className: `notice ${entry.bad ? 'bad' : ''}` }, entry.text);
-  if (entry.kind === 'text') return el('div', { className: 'reply' }, entry.agent ? el('span', { className: 'agent' }, entry.agent) : null, markdown(entry.text));
-  const state = STATES[entry.state] ?? 'stopped';
-  const { args } = entry;
-  const input = entry.name === 'edit_file' ? diff(args.old, args.new)
+export function entryNode(entry, { expanded = false, answer } = {}) {
+  if (entry.kind === 'user') return el('div', { className: 'entry user' }, entry.text);
+  if (entry.kind === 'notice') return el('p', { className: `entry notice${entry.bad ? ' bad' : ''}` }, entry.text);
+  const agent = entry.agent ? el('span', { className: 'agent' }, entry.agent) : null;
+  if (entry.kind === 'text') {
+    return el('div', { className: 'entry reply' }, el('span', { className: 'dot', 'aria-hidden': 'true' }, '⏺'),
+      el('div', {}, agent, markdown(entry.text)));
+  }
+  const { args, state } = entry;
+  const detail = entry.name === 'edit_file' ? diff(args.old, args.new)
     : args.content ?? args.code ? el('pre', {}, args.content ?? args.code) : null;
-  return el('details', { className: `tool ${state}` },
-    el('summary', {}, entry.agent ? el('span', { className: 'agent' }, entry.agent) : null,
-      el('span', { className: 'title' }, toolTitle(entry.name, args)), el('span', { className: 'state' }, state)),
-    input, entry.output ? el('pre', {}, entry.output) : null);
+  const summary = toolSummary(entry);
+  return el('div', { className: `entry tool ${state}` },
+    el('details', { open: expanded },
+      el('summary', {}, el('span', { className: 'dot', 'aria-hidden': 'true' }, '⏺'),
+        el('span', { className: 'call' }, agent, el('strong', {}, VERBS[entry.name] ?? entry.name), `(${subject(args)})`),
+        el('span', { className: 'result' }, el('span', { 'aria-hidden': 'true' }, '⎿ '), summary)),
+      detail, entry.output && entry.output !== summary ? el('pre', {}, entry.output) : null),
+    state === 'asking' && answer ? approval(entry, answer) : null);
 }
 
 export function steps(label, items) {
+  const marks = { open: '☐', doing: '◼', done: '☒', failed: '✗' };
   const names = { open: 'to do', doing: 'in progress', done: 'done', failed: 'needs attention' };
-  return [el('h3', {}, label), el('ol', { className: 'steps' }, ...items.map(i =>
-    el('li', { className: i.status }, el('span', {}, i.title ?? i.text), el('span', { className: 'state' }, names[i.status]))))];
+  return [el('h3', {}, label), el('ul', { className: 'steps' }, ...items.map(i => el('li', { className: i.status },
+    el('span', { className: 'mark', 'aria-hidden': 'true' }, marks[i.status]),
+    el('span', {}, i.title ?? i.text, el('span', { className: 'sr' }, `, ${names[i.status]}`)))))];
 }

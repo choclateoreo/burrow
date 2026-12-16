@@ -17,11 +17,16 @@ exposing the owner's key. Plain ES modules, no framework, no runtime dependencie
 | `web/providers.js` | Model backends: cloud relay, WebLLM, Ollama, OpenAI-compatible API. No DOM. |
 | `web/models.js` | Model picker: lists models, remembers the choice, loads browser models on demand. |
 | `web/workspace.js` | File backends (IndexedDB, folder handle, desktop bridge) and the sandboxed JS runner. |
-| `web/files.js` | Files side panel: tree, viewer, save, HTML preview with inlined assets. |
+| `web/files.js` | Files tab: tree, viewer, save, and inlining assets for the preview. |
+| `web/panes.js` | Side panel tabs: Files, Changes, Preview, Tasks. |
+| `web/sessions.js` | Saved chats in IndexedDB, and the one-time move from localStorage. |
+| `web/run.js` | Runs the agent for several chats at once, without touching the page. |
+| `web/view.js`, `spinner.js`, `sound.js` | Transcript and session list, working line, finish chime. |
+| `web/diff.js` | Line diff and folding. |
 | `web/render.js` | DOM helpers, safe markdown, diff view, tool entry and step rendering. |
-| `web/dialogs.js` | Confirm dialog, settings dialog, skills dialog, workspace skill loading. |
+| `web/dialogs.js` | Settings and skills dialogs, workspace skill loading. |
 | `web/menu.js` | The `/` autocomplete above the message box. |
-| `web/app.js` | Wiring: chat log, commands, submit, undo, workspace switching, start-up. |
+| `web/app.js` | Wiring: chats, commands, shortcuts, layout, workspace switching, start-up. |
 | `web/index.html`, `style.css`, `sandbox.html` | Markup, styles, and the opaque-origin page that runs JavaScript. |
 | `web/config.js` | `RELEASE_URL` and `CLOUD_URL`. Empty values hide the matching feature. |
 | `web/sw.js` | Service worker: network first, cached copy only when offline. Skips `/api/`. |
@@ -173,24 +178,14 @@ Pages load from `app://burrow/` through a custom protocol. Navigation elsewhere 
 https links open in the system browser. Permission requests are denied except `clipboard-sanitized-write`.
 `contextIsolation` and `sandbox` stay on. Commands run in the chosen folder with a 120 s timeout and 100 KB output cap.
 
-## Render, files, dialogs, menu (web/)
+## Interface (web/)
 
-- `render.js`: `el()` builds DOM nodes. `markdown()` escapes text and never uses `innerHTML`. `diff()` shows
-  before and after. `entryNode()` and `steps()` draw the chat log and plan.
-- `files.js`: side panel with tree, viewer and save. HTML previews inline local assets and run in a
-  `sandbox="allow-scripts"` iframe with no same-origin access.
-- `dialogs.js`: confirm dialog (Escape or stop denies), settings (Ollama URL, API URL, key), and the skills
-  dialog (list, import, create, edit). `load()` and `save()` wrap `localStorage`.
-- `menu.js`: the `/` autocomplete. Arrow keys, Tab or Enter accept, Escape closes.
-
-## App (app.js)
-
-- Modes and effort are `<select>` controls filled from `EFFORT` and the mode list. Both persist.
-- Commands: `/help`, `/workflow`, `/clear`, `/compact`, `/undo`, `/effort`, `/mode`, `/skills`. Any skill name also works as a command.
-- Every file write or delete during a turn is recorded, so `/undo` restores them. A file changed by someone else since is left alone.
-- Conversation and log persist in `localStorage`. The log keeps 300 entries, and long outputs are shortened for storage.
-- Only one job runs at a time. The stop button aborts it.
-- Start-up registers `sw.js` on https only. The Open folder button is hidden unless the desktop bridge or the File System Access API exists.
+- `run.js` holds all state of a running chat and reports events; only the chat on screen is drawn.
+- Approvals are cards inside the chat. Stopping a chat denies its pending card.
+- Chats share one workspace, so `tools.js` refuses an edit if the file changed since it was read.
+- In-browser models answer one request at a time (`inTurn` in `providers.js`).
+- `render.js` builds DOM nodes only, never `innerHTML`.
+- Previews run in a sandboxed `sandbox.html` frame with local assets inlined.
 
 ## Config and service worker
 

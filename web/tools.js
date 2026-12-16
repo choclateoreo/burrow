@@ -27,6 +27,17 @@ function needsConfirm(kind, mode) {
 
 const readOrNull = (fs, path) => fs.read(path).catch(() => null);
 
+// Chats share one workspace and can run at once, so checking a file and writing it must not interleave.
+let writing = Promise.resolve();
+function commit(fs, path, before, action) {
+  const run = writing.then(async () => {
+    if (await readOrNull(fs, path) !== before) throw new Error(`${path} changed since it was read. Read it again.`);
+    await action();
+  });
+  writing = run.catch(() => {});
+  return run;
+}
+
 // Works out what an edit would do before anyone is asked to approve it.
 async function prepareEdit(name, args, fs) {
   if (name === 'write_file') {
@@ -89,11 +100,11 @@ export async function runTool({ name, args }, ctx) {
     case 'run_js': return clip(await fs.runJs(args.code));
     case 'agent': return clip(await ctx.runSubagent(args.task));
     case 'delete_file':
-      await fs.remove(args.path);
+      await commit(fs, args.path, edit.before, () => fs.remove(args.path));
       changed.add(args.path);
       return 'Deleted';
     case 'write_file': case 'edit_file':
-      await fs.write(args.path, edit.after);
+      await commit(fs, args.path, edit.before, () => fs.write(args.path, edit.after));
       changed.add(args.path);
       return 'Saved';
     case 'todo': {

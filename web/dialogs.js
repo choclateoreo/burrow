@@ -1,5 +1,5 @@
-// Confirmation, settings and skills dialogs, and what they store.
-import { el, diff, toolTitle } from './render.js';
+// Settings and skills dialogs, and what they store.
+import { el } from './render.js';
 import { BUILTIN_SKILLS, parseSkill } from './core.js';
 
 const $ = id => document.getElementById(id);
@@ -9,26 +9,6 @@ export function load(key, fallback) {
 }
 export function save(key, value) {
   localStorage.setItem(`burrow.${key}`, JSON.stringify(value));
-}
-
-// ---- Confirmation ----
-
-// Resolves false when denied, when Escape is pressed, or when the run is stopped meanwhile.
-export function confirmTool({ tool, args, before, after }, signal) {
-  if (signal.aborted) return false;
-  const dialog = $('confirm');
-  $('confirm-title').textContent = tool === 'run_command' ? 'Run this command?' : tool === 'run_js' ? 'Run this code?' : `${toolTitle(tool, args)}?`;
-  $('confirm-body').replaceChildren(args.command ?? args.code ? el('pre', {}, args.command ?? args.code) : diff(before, after));
-  dialog.returnValue = 'deny';
-  return new Promise(resolve => {
-    const stop = () => dialog.close('deny');
-    signal.addEventListener('abort', stop, { once: true });
-    dialog.addEventListener('close', () => {
-      signal.removeEventListener('abort', stop);
-      resolve(dialog.returnValue === 'allow');
-    }, { once: true });
-    dialog.showModal();
-  });
 }
 
 // ---- Settings ----
@@ -43,11 +23,13 @@ export function settingsDialog(onSave) {
   const open = () => {
     const now = getSettings();
     for (const key of keys) $(key).value = now[key];
+    $('sound').checked = load('sound', true);
     dialog.returnValue = '';
     dialog.showModal();
   };
   dialog.addEventListener('close', () => {
     if (dialog.returnValue !== 'save') return;
+    save('sound', $('sound').checked);
     save('settings', Object.fromEntries(keys.map(key => [key, $(key).value.trim()])));
     onSave();
   });

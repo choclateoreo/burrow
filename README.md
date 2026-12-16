@@ -41,6 +41,16 @@ Burrow is not code-signed, so your computer warns that the publisher is unknown.
 4. **An API.** Enter an OpenAI-compatible address and your own key in Settings. With OpenRouter,
    Burrow lists only the free models.
 
+## Using the interface
+
+- **Chats** on the left. Start several and they work at the same time. A dot shows which are working,
+  waiting for your approval, finished or failed.
+- **Side panel tabs:** Files, Changes (everything this chat changed), Preview (runs HTML) and Tasks.
+- **Approvals** appear inside the chat with the diff or command.
+- A short chime plays when a task finishes. Turn it off in Settings.
+- **Keys:** Esc stops, Ctrl+O shows all tool details, Alt+N new chat, Alt+M changes the permission mode,
+  Alt+1 to Alt+4 open the side tabs.
+
 ## Effort levels
 
 Effort sets how many steps the agent may take and how often it checks its own work.

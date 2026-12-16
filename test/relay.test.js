@@ -52,3 +52,10 @@ test('a used-up key hands over to the next one', async t => {
   assert.equal(res.status, 200);
   assert.deepEqual(upstream.mock.calls.map(c => c.arguments[1].headers.Authorization), ['Bearer first', 'Bearer second']);
 });
+
+test('the daily limit is named, so the app does not wait for it', async t => {
+  process.env.OPENROUTER_API_KEY = 'placeholder';
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"error":{"message":"Rate limit exceeded: free-models-per-day"}}', { status: 429 }));
+  assert.match(await (await chat(post({ model: 'a/b:free', messages }, { 'x-real-ip': '10' }))).text(), /used up for today/);
+});

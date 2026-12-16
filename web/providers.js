@@ -196,6 +196,7 @@ async function patientFetch(s, path, body, spare, signal, onNotice) {
   for (;;) {
     try { return await apiFetch(s, path, postJson(body, signal)); } catch (e) {
       if (!e.rateLimited) throw e;
+      if (/used up for today/i.test(e.message)) throw e; // shared by every model, and no short wait helps
       // "Too many requests" is our relay counting the visitor, so another model would not help there.
       if (spare.length && !/too many requests/i.test(e.message)) {
         const next = spare.shift();
@@ -261,7 +262,7 @@ function apiLLM(model, s) {
 
 // ---- WebLLM ----
 
-const BROWSER_CONTEXT = 8192;
+let browserContext = 8192; // halved for the rest of the visit once the GPU gives out
 let loaded = null; // { id, engine }: only one model fits in GPU memory at a time
 let loading = null; // { id, promise }: a load in progress, shared by everyone who asks for that model
 
@@ -287,7 +288,7 @@ async function startBrowserModel(model, onProgress) {
   }
   const { CreateMLCEngine } = await import('./vendor/web-llm.js');
   const engine = await CreateMLCEngine(id, { initProgressCallback: p => onProgress(p.text) },
-    { context_window_size: BROWSER_CONTEXT });
+    { context_window_size: browserContext });
   loaded = { id: model.id, engine };
   return engine;
 }
@@ -300,11 +301,33 @@ export function inTurn(job, signal) {
   return abortable(run, signal);
 }
 
+// A weak GPU drops the model when memory runs out, and every later call on that engine fails.
+export const gpuFailed = e => /GPU(Buffer|Device|Queue|Adapter)|device (was|is) lost|disposed|out of memory/i.test(String(e));
+
+// Frees the dead engine, then tries once more with half the memory for the conversation.
+async function survivingGpu(job, onProgress) {
+  for (;;) {
+    try { return await job(); } catch (e) {
+      if (!gpuFailed(e)) throw e;
+      const dead = loaded?.engine;
+      loaded = null;
+      // Unloading a lost device can itself fail or never finish.
+      await Promise.race([dead?.unload().catch(() => {}), new Promise(done => setTimeout(done, 3000))]);
+      if (browserContext <= 4096 || e.started) {
+        throw new Error('The graphics chip stopped running this model, most likely because it ran out of memory. '
+          + 'Close other tabs and try again, or choose a cloud model.', { cause: e });
+      }
+      browserContext = 4096;
+      onProgress('The graphics chip ran out of memory. Trying again with less');
+    }
+  }
+}
+
 async function browserLLM(model, onProgress) {
-  await inTurn(() => loadBrowserModel(model, onProgress));
+  await inTurn(() => survivingGpu(() => loadBrowserModel(model, onProgress), onProgress));
   return {
-    contextTokens: BROWSER_CONTEXT,
-    stream: options => inTurn(() => generate(options), options.signal),
+    get contextTokens() { return browserContext; },
+    stream: options => inTurn(() => survivingGpu(() => generate(options), onProgress), options.signal),
   };
 
   async function generate({ messages, maxTokens, signal, onDelta, onFinish }) {
@@ -321,7 +344,7 @@ async function browserLLM(model, onProgress) {
         finish = chunk.choices[0]?.finish_reason || finish;
       }
     } catch (e) {
-      if (/device|GPU|disposed/i.test(String(e))) loaded = null;
+      if (text && gpuFailed(e)) throw Object.assign(new Error(String(e)), { started: true }); // a retry would repeat the text already shown
       throw e;
     } finally {
       signal?.removeEventListener('abort', interrupt);

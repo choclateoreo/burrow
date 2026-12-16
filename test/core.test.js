@@ -4,7 +4,7 @@ import { parseToolCalls, stripThinking, cutInventedResults } from '../web/protoc
 import { runAgent, compact, fitContext, parseSkill, BUILTIN_SKILLS } from '../web/core.js';
 import { runWorkflow, parsePlan, approved } from '../web/workflow.js';
 import { runPanel } from '../web/persist.js';
-import { readLines, createLLM, nextBest } from '../web/providers.js';
+import { readLines, createLLM, nextBest, gpuFailed } from '../web/providers.js';
 import { normalizePath, abortable, folderWorkspace, memoryWorkspace } from '../web/workspace.js';
 
 const call = (name, args = {}) =>
@@ -297,4 +297,17 @@ test('a failing call repeated three times stops the run', async () => {
   const out = await runAgent({ llm, fs: memoryWorkspace(), messages: [{ role: 'user', content: 'hi' }], effort: 'medium', mode: 'auto' });
   assert.equal(asked, 3);
   assert.equal(out.incomplete, true);
+});
+
+test('a used-up daily limit stops at once, without trying other models', async t => {
+  const fetched = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('{"error":{"message":"The shared free limit is used up for today."}}', { status: 429 }));
+  const llm = await createLLM({ id: 'a:free', label: 'A', provider: 'cloud', others: ['b:free'] }, { waits: [0] });
+  await assert.rejects(llm.stream({ messages: [] }), /used up for today/);
+  assert.equal(fetched.mock.callCount(), 1);
+});
+
+test('a lost GPU is told apart from a missing one', () => {
+  assert.ok(gpuFailed(new Error("Failed to execute 'mapAsync' on 'GPUBuffer': Buffer was unmapped before mapping was resolved.")));
+  assert.ok(!gpuFailed(new Error('This browser has no WebGPU support.')));
 });

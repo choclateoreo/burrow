@@ -106,8 +106,10 @@ export async function chat(request) {
     return fail(502, 'The model service did not answer.', origin);
   }
   if (res.status === 429) {
-    console.error('OpenRouter 429', (await res.text()).slice(0, 300));
-    return fail(429, 'This free model is busy or today\'s shared limit is used up. Try another model.', origin);
+    const why = await res.text();
+    console.error('OpenRouter 429', why.slice(0, 300));
+    if (/per-day/i.test(why)) return fail(429, 'The shared free limit is used up for today. Add your own API key in Settings, or choose a model in this browser.', origin);
+    return fail(429, 'This free model is busy. Try another model.', origin);
   }
   if (!res.ok) {
     console.error('OpenRouter', res.status, (await res.text()).slice(0, 300)); // may mention the account: log, do not forward

@@ -47,6 +47,7 @@ async function prepareEdit(name, args, fs) {
   }
   const before = await fs.read(args.path);
   if (name === 'delete_file') return { before, after: null };
+  if (!args.old && !before.trim()) return { before, after: args.new }; // small models often "edit" an empty file
   if (!args.old) throw new Error('<old> is empty. Use write_file to create a file.');
   // Models write \n; files on Windows may use \r\n.
   const crlf = before.includes('\r\n') && !args.old.includes('\r');

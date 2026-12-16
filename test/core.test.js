@@ -353,3 +353,9 @@ test('a rejected native tool call is asked again in plain text', async t => {
   assert.equal(await llm.stream({ messages: [{ role: 'user', content: 'go' }] }), 'ok');
   assert.match(JSON.parse(fetched.mock.calls[1].arguments[1].body).messages[0].content, /function calling/);
 });
+
+test('an edit with nothing to replace fills an empty file, and only an empty one', async () => {
+  const s = setup([call('edit_file', { path: 'e', old: '', new: 'x' }), call('edit_file', { path: 'f', old: '', new: 'x' })], { e: '', f: 'keep' });
+  await runAgent(s.args);
+  assert.deepEqual([s.store.get('e'), s.store.get('f')], ['x', 'keep']);
+});

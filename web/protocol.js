@@ -82,8 +82,21 @@ function parseBlock(text, from, params) {
 
 const example = name => [`<tool name="${name}">`, ...TOOLS[name].params.map(p => `<${p}>\n...\n</${p}>`), '</tool>'].join('\n');
 
+// Some models fall back to JSON. It counts only when it names a tool, gives every value and ends the reply.
+function jsonCall(text) {
+  const at = text.search(/\{\s*"name"\s*:/);
+  if (at < 0) return null;
+  let call;
+  try { call = JSON.parse(text.slice(at).replace(/\s*```\s*$/, '')); } catch { return null; }
+  const tool = Object.hasOwn(TOOLS, call.name) ? TOOLS[call.name] : null;
+  const args = call.args ?? call.arguments ?? {};
+  if (!tool || !tool.params.every(p => typeof args[p] === 'string')) return null;
+  return { call: { name: call.name, args }, prose: text.slice(0, at).replace(/(```\w*|\bjson\s+Copy)\s*$/, '').trim() };
+}
+
 // Returns the calls, the first error, and the prose around the calls.
 export function parseToolCalls(text) {
+  text = text.replace(/<\/tool\}(?=\s*$)/, '</tool>'); // a common slip
   const calls = [];
   let prose = '', at = 0, error;
   OPEN.lastIndex = 0;
@@ -95,11 +108,18 @@ export function parseToolCalls(text) {
       at = text.length;
       break;
     }
+    if (!tool.params.length) { // nothing to read, so a missing or misspelt </tool> does not matter
+      calls.push({ name: m[1], args: {} });
+      at = OPEN.lastIndex += /^\s*(?:<\/tool[>}])?/.exec(text.slice(OPEN.lastIndex))[0].length;
+      continue;
+    }
     const block = parseBlock(text, OPEN.lastIndex, tool.params);
     at = OPEN.lastIndex = block.end;
     if (block.error) { error = `${m[1]}: ${block.error}. Write it like this:\n${example(m[1])}`; break; }
     calls.push({ name: m[1], args: block.args });
   }
   prose += text.slice(at);
+  const json = !calls.length && !error && jsonCall(prose);
+  if (json) return { calls: [json.call], error, prose: json.prose };
   return { calls, error, prose: prose.replace(/```\w*\s*```/g, '').trim() };
 }

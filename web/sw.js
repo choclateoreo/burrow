@@ -8,7 +8,7 @@ self.addEventListener('fetch', event => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
-      const response = await fetch(event.request);
+      const response = await fetch(event.request, { cache: 'no-cache' }); // skip the host's 10-minute cache
       if (response.ok) event.waitUntil(cache.put(event.request, response.clone()));
       return response;
     } catch (error) {

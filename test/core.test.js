@@ -246,3 +246,12 @@ test('a rate limit is waited out instead of ending the job', async () => {
     assert.equal(notices.length, 2);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('tool calls with common slips still run', () => {
+  assert.deepEqual(parseToolCalls('<tool name="list_files">\n</tool}').calls, [{ name: 'list_files', args: {} }]);
+  assert.deepEqual(parseToolCalls(call('read_file', { path: 'a' }).replace('</tool>', '</tool}')).calls[0].args, { path: 'a' });
+  const json = parseToolCalls('Creating it.\n\njson\nCopy\n{"name": "write_file", "args": {"path": "a", "content": "x}"}}');
+  assert.deepEqual([json.calls[0].args.content, json.prose], ['x}', 'Creating it.']);
+  assert.equal(parseToolCalls('{"name": "write_file", "args": {"path": "a"}}').calls.length, 0);
+  assert.equal(parseToolCalls('Like {"name": "list_files"} for example.').calls.length, 0);
+});

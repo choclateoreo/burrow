@@ -97,8 +97,8 @@ Persist and Workflow are separate modes: turning one on turns the other off. Eac
 crossing the chat now and then.
 
 Turn on **Persist** to keep the AI working on a request. When it finishes, six picky reviewers, including a hacker who tries to break it and a coding expert, check
-the work, each in their own mood: grumpy, worried, disappointed and impatient. The AI fixes what they
-find and they look again, until all four approve. It also stops when you press Esc, after 10 rounds, or
+the work. The other four are grumpy, worried, disappointed and impatient. The AI fixes what they
+find and they look again, until all six approve. It also stops when you press Esc, after 10 rounds, or
 if two rounds in a row change no files. Use **Allow edits** to let it run without asking. It makes many
 model requests, so free cloud models may hit their limits.
 

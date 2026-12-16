@@ -35,7 +35,7 @@ test('origins, missing key, upstream errors and rate limit', async t => {
 test('the model list has the shape the website expects, free models only', async t => {
   process.env.OPENROUTER_API_KEY = 'placeholder';
   t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [
-    { id: 'a/b:free', name: 'B', context_length: 1000, pricing: {} }, { id: 'a/paid', name: 'P' }] }));
+    { id: 'a/b:free', name: 'B', context_length: 1000, pricing: {} }, { id: 'a/paid', name: 'P' }, { id: '~a/latest:free', name: 'L' }] }));
   const res = await models(new Request('https://relay.test/'));
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { data: [{ id: 'a/b:free', name: 'B', context_length: 1000 }] });

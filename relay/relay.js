@@ -1,6 +1,7 @@
 // Lets visitors use free OpenRouter models without seeing the owner's key.
 // The key lives only in the server's OPENROUTER_API_KEY variable.
 const UPSTREAM = 'https://openrouter.ai/api/v1';
+const FREE = /^[\w.-]+\/[\w.-]+:free$/;
 const MAX_BODY = 400_000;
 const MAX_TOKENS = 8192;
 const PER_MINUTE = 15;
@@ -40,7 +41,7 @@ const isText = m => m && ['system', 'user', 'assistant'].includes(m.role) && typ
 
 // Only known fields are passed on, so nobody can use the key for paid models or extras.
 export function cleanRequest(input) {
-  if (typeof input?.model !== 'string' || !/^[\w.-]+\/[\w.-]+:free$/.test(input.model)) throw new Error('Only free models are available here.');
+  if (typeof input?.model !== 'string' || !FREE.test(input.model)) throw new Error('Only free models are available here.');
   if (!Array.isArray(input.messages) || !input.messages.length || !input.messages.every(isText)) throw new Error('Messages are missing or malformed.');
   const wanted = Number.isInteger(input.max_tokens) && input.max_tokens > 0 ? input.max_tokens : 2048;
   const effort = input.reasoning?.effort;
@@ -69,7 +70,7 @@ export async function models(request) {
   const res = await fetch(`${UPSTREAM}/models`).catch(() => null);
   if (!res?.ok) return fail(502, 'The model service did not answer.', origin);
   const { data } = await res.json();
-  const free = data.filter(m => m.id.endsWith(':free') && m.architecture?.output_modalities?.includes('text') !== false)
+  const free = data.filter(m => FREE.test(m.id) && m.architecture?.output_modalities?.includes('text') !== false)
     .map(m => ({ id: m.id, name: m.name, context_length: m.context_length }));
   return reply(200, JSON.stringify({ data: free }), origin, { 'Cache-Control': 'public, s-maxage=600' });
 }

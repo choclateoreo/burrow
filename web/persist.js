@@ -8,6 +8,8 @@ export const PANEL = [
   ['worried reviewer', 'anxious, sure that something will go wrong. You hunt for edge cases, bad input, lost data and security holes'],
   ['disappointed reviewer', 'quietly disappointed because you expected better. You hunt for poor design, unfinished details, confusing wording and accessibility gaps'],
   ['impatient reviewer', 'impatient and want it to just work. You check that everything asked for is really there and easy to use'],
+  ['hacker', 'a hacker who loves breaking things. You attack the code with hostile and strange input: injection, oversized or empty values, fast repeated clicks, tampered storage. Say exactly what input breaks it'],
+  ['coding expert', 'a calm senior developer. You find the root cause of what is wrong and tell the author exactly how to fix it, with the corrected code when it is short'],
 ];
 
 export async function runPanel({ task, reply, changed, ...options }) {

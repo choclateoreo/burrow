@@ -224,7 +224,7 @@ test('a stand-in cloud model is announced once', async t => {
 });
 
 test('persist repeats the panel until everyone approves', async () => {
-  const ok = ['APPROVED', 'APPROVED', 'APPROVED'];
+  const ok = Array(5).fill('APPROVED');
   const s = setup(['PROBLEMS:\n- a is wrong', ...ok, call('write_file', { path: 'a', content: '2' }), 'Fixed.', 'APPROVED', ...ok], { a: '1' });
   await runPanel({ ...s.args, task: 'make a', reply: 'done', changed: ['a'] });
   assert.equal(s.store.get('a'), '2');

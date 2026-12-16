@@ -178,9 +178,23 @@ async function apiFetch(s, path, options = {}) {
   if (res.ok) return res;
   if (res.status === 401) throw new Error('The API rejected the key. Check it in settings.');
   if (res.status === 429) {
-    throw new Error(`Rate limit: ${await errorDetail(res) || 'wait a little or choose another model'}`);
+    throw Object.assign(new Error(`Rate limit: ${await errorDetail(res) || 'wait a little or choose another model'}`), { rateLimited: true });
   }
   throw new Error(`API error ${res.status}: ${await errorDetail(res)}`);
+}
+
+// Seconds to wait after each "too many requests". Long jobs pass the per-minute cap easily.
+const WAITS = [20, 30, 45, 60];
+
+async function patientFetch(s, path, options, signal, onNotice) {
+  for (const seconds of s.waits ?? WAITS) {
+    try { return await apiFetch(s, path, options); } catch (e) {
+      if (!e.rateLimited) throw e;
+      onNotice?.(`Too many requests for the free service. Waiting ${seconds} seconds, then carrying on.`);
+      await abortable(new Promise(done => setTimeout(done, seconds * 1000)), signal);
+    }
+  }
+  return apiFetch(s, path, options);
 }
 
 function apiLLM(model, s) {
@@ -192,7 +206,7 @@ function apiLLM(model, s) {
     async stream({ messages, maxTokens, effort, signal, onDelta, onFinish, onNotice }) {
       const body = { model: model.id, messages, stream: true, max_tokens: maxTokens };
       if (model.provider === 'cloud' || isOpenRouter(s.apiUrl)) body.reasoning = { effort: effort === 'max' ? 'high' : effort };
-      const res = await apiFetch(s, '/chat/completions', postJson(body, signal));
+      const res = await patientFetch(s, '/chat/completions', postJson(body, signal), signal, onNotice);
       let text = '', finish;
       for await (const line of readLines(res.body)) {
         if (!line.startsWith('data:')) continue; // SSE comments are keep-alives

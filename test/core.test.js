@@ -233,3 +233,16 @@ test('persist repeats the panel until everyone approves', async () => {
   await runPanel({ ...stuck.args, task: 't', reply: 'r', changed: [] });
   assert.match(stuck.events.at(-1).text, /not getting further/);
 });
+
+test('a rate limit is waited out instead of ending the job', async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => ++calls < 3 ? new Response('{}', { status: 429 })
+    : new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n');
+  try {
+    const llm = await createLLM({ id: 'm', provider: 'api' }, { apiUrl: 'http://x', waits: [0, 0] });
+    const notices = [];
+    assert.equal(await llm.stream({ messages: [], onNotice: n => notices.push(n) }), 'ok');
+    assert.equal(notices.length, 2);
+  } finally { globalThis.fetch = realFetch; }
+});

@@ -300,7 +300,7 @@ function apiLLM(model, s) {
         try {
           return await once({ ...options, messages, onDelta: t => { shown = true; options.onDelta?.(t); } });
         } catch (e) {
-          if (shown || tries >= 2 || !/called a tool|tool_use_failed|Tool choice is none/i.test(e.message)) throw e;
+          if (shown || tries >= 2 || !/called a tool|tool_use_failed|Tool choice is none|could not be parsed|Parsing failed/i.test(e.message)) throw e;
           const last = messages.at(-1);
           messages = [...messages.slice(0, -1), { ...last, content: `${last?.content}\n\n${PLAIN_TEXT}` }];
         }

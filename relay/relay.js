@@ -67,7 +67,7 @@ async function askGroq({ messages, max_tokens }, signal) {
   if (!key || messages.reduce((n, m) => n + m.content.length, 0) > GROQ.maxChars) return null;
   const res = await fetch(GROQ.url, {
     method: 'POST', signal, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: GROQ.model, messages, max_tokens: Math.min(max_tokens, GROQ.maxTokens), stream: true }),
+    body: JSON.stringify({ model: GROQ.model, messages, max_tokens: Math.min(max_tokens, GROQ.maxTokens), stream: true, reasoning_effort: 'low' }),
   }).catch(() => null);
   if (res && !res.ok) console.error('Groq', res.status, (await res.text()).slice(0, 300));
   return res?.ok ? res : null;

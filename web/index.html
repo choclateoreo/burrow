@@ -68,6 +68,18 @@
       <button id="progress" type="button" hidden></button>
       <p id="status" role="status" aria-live="polite"></p>
       <ul id="commands" role="listbox" aria-label="Commands" hidden></ul>
+      <div id="mole" aria-hidden="true">
+        <svg viewBox="0 0 16 12" width="48" height="36" shape-rendering="crispEdges">
+          <path fill="#8d7b90" d="M4 2h8v1h2v2h1v5H1V5h1V3h2z"/>
+          <path fill="#1c1720" d="M5 5h1v2H5zm5 0h1v2h-1z"/>
+          <path fill="#f0a0a8" d="M7 6h2v2H7z"/>
+          <path class="foot a" fill="#f0a0a8" d="M2 10h3v2H2z"/><path class="foot b" fill="#f0a0a8" d="M11 10h3v2h-3z"/>
+          <g class="laptop">
+            <path fill="#c9ced6" d="M4 7h8v4H4z"/><path fill="#7ee0c3" d="M7 8h2v2H7z"/><path fill="#8b929c" d="M3 11h10v1H3z"/>
+            <path class="hand a" fill="#f0a0a8" d="M1 9h2v2H1z"/><path class="hand b" fill="#f0a0a8" d="M13 9h2v2h-2z"/>
+          </g>
+        </svg>
+      </div>
       <div class="box">
         <textarea id="input" rows="1" aria-label="Message" aria-autocomplete="list" aria-controls="commands" placeholder="Describe a change, or type / for commands"></textarea>
         <div class="controls">

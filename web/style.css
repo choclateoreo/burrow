@@ -127,6 +127,7 @@ button.icon { border: 0; min-width: var(--tap); padding: 0; font-size: 1.1rem; }
 .dot { flex: none; width: .9rem; line-height: 1.55; text-align: center; }
 #stream { animation: none; }
 .agent { display: inline-block; font-size: .72rem; color: var(--accent); border: 1px solid var(--rule); border-radius: 999px; padding: 0 .5rem; margin-right: .5rem; }
+.md p { white-space: pre-wrap; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md .heading { font-weight: 700; }

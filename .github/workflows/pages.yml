@@ -3,7 +3,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: [web/**, .github/workflows/pages.yml]
+    paths: [redirect/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 concurrency: pages
@@ -24,6 +24,6 @@ jobs:
           persist-credentials: false
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: web
+          path: redirect
       - id: deploy
         uses: actions/deploy-pages@v5

@@ -1,5 +1,6 @@
 // Network first, so updates arrive at once; the stored copy is used only when offline.
 const CACHE = 'burrow';
+self.addEventListener('install', () => self.skipWaiting()); // a new version takes over without closing the tabs
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);

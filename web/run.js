@@ -2,6 +2,7 @@
 // data and reports each change, and the interface draws only the chat on screen.
 import { runAgent, compact } from './core.js';
 import { runWorkflow } from './workflow.js';
+import { runPanel } from './persist.js';
 import { normalizePath } from './workspace.js';
 import { titleFrom } from './sessions.js';
 
@@ -116,7 +117,7 @@ export function createRunner({ getFs, makeLLM, getSkills, save, notify }) {
     return ok;
   }
 
-  const send = (session, { prompt, shown, workflow }) => start(session, async (llm, signal, onEvent, run) => {
+  const send = (session, { prompt, shown, workflow, persist }) => start(session, async (llm, signal, onEvent, run) => {
     session.title ||= titleFrom(shown);
     add(session, { kind: 'user', text: shown });
     session.plan = []; session.todo = []; session.undo = new Map();
@@ -129,12 +130,17 @@ export function createRunner({ getFs, makeLLM, getSkills, save, notify }) {
       effort: session.effort, mode: session.mode, confirm: request => confirm(session, run, request),
     };
     session.messages.push({ role: 'user', content: prompt });
-    if (!workflow) return void await runAgent(options);
-    const earlier = session.messages.slice(0, -1);
-    const context = earlier.length ? (await compact({ llm, messages: earlier, signal }))[0].content : '';
-    const { text } = await runWorkflow({ ...options, task: context ? `${prompt}\n\n${context}` : prompt });
-    session.messages.push({ role: 'assistant', content: text });
-    add(session, { kind: 'text', text });
+    let done;
+    if (workflow) {
+      const earlier = session.messages.slice(0, -1);
+      const context = earlier.length ? (await compact({ llm, messages: earlier, signal }))[0].content : '';
+      done = await runWorkflow({ ...options, task: context ? `${prompt}\n\n${context}` : prompt });
+      session.messages.push({ role: 'assistant', content: done.text });
+      add(session, { kind: 'text', text: done.text });
+    } else done = await runAgent(options);
+    if (!persist || session.mode === 'plan') return;
+    if (session.mode === 'ask') onEvent({ type: 'notice', text: 'Persist will wait for your approval of each fix. Choose "Allow edits" to let it work alone.' });
+    await runPanel({ ...options, task: prompt, reply: done.text, changed: done.changed });
   });
 
   const shorten = session => start(session, async (llm, signal) => {

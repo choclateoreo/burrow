@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parseToolCalls, stripThinking, cutInventedResults } from '../web/protocol.js';
 import { runAgent, compact, fitContext, parseSkill, BUILTIN_SKILLS } from '../web/core.js';
 import { runWorkflow, parsePlan, approved } from '../web/workflow.js';
+import { runPanel } from '../web/persist.js';
 import { readLines, createLLM } from '../web/providers.js';
 import { normalizePath, abortable, folderWorkspace } from '../web/workspace.js';
 
@@ -220,4 +221,15 @@ test('a stand-in cloud model is announced once', async t => {
   name = 'g/gemma-2026:free';
   await ask();
   assert.equal(notices.length, 1);
+});
+
+test('persist repeats the panel until everyone approves', async () => {
+  const ok = ['APPROVED', 'APPROVED', 'APPROVED'];
+  const s = setup(['PROBLEMS:\n- a is wrong', ...ok, call('write_file', { path: 'a', content: '2' }), 'Fixed.', 'APPROVED', ...ok], { a: '1' });
+  await runPanel({ ...s.args, task: 'make a', reply: 'done', changed: ['a'] });
+  assert.equal(s.store.get('a'), '2');
+  assert.match(s.events.at(-1).text, /approved after 2 rounds/);
+  const stuck = setup([...Array(2)].flatMap(() => ['PROBLEMS:\n- x', ...ok, 'Nothing to change.']));
+  await runPanel({ ...stuck.args, task: 't', reply: 'r', changed: [] });
+  assert.match(stuck.events.at(-1).text, /not getting further/);
 });

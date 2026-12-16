@@ -94,6 +94,14 @@ For a bigger task, type `/workflow <task>` or turn on the Workflow button. A pla
 steps. A fresh agent does each step in order, then a reviewer checks the result and sends problems
 back for fixing. Each step starts with a clean memory, which helps small models.
 
+## Persist
+
+Turn on **Persist** to keep the AI working on a request. When it finishes, four picky reviewers check
+the work, each in their own mood: grumpy, worried, disappointed and impatient. The AI fixes what they
+find and they look again, until all four approve. It also stops when you press Esc, after 10 rounds, or
+if two rounds in a row change no files. Use **Allow edits** to let it run without asking. It makes many
+model requests, so free cloud models may hit their limits.
+
 ## Commands
 
 Type `/` above the message box to see them all: `/help`, `/workflow <task>`, `/clear` (new

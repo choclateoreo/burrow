@@ -75,6 +75,7 @@ function select(session) {
   $('mode').value = current.mode;
   $('effort').value = current.effort;
   $('workflow').setAttribute('aria-pressed', current.workflow);
+  $('persist').setAttribute('aria-pressed', !!current.persist);
   picker.choose(current.model);
   view.show(current);
   listSessions();
@@ -109,7 +110,7 @@ function work(prompt, shown, workflow) {
   current.model = $('model').value;
   $('input').value = '';
   grow();
-  return runner.send(current, { prompt, shown, workflow });
+  return runner.send(current, { prompt, shown, workflow, persist: current.persist });
 }
 
 const COMMANDS = {
@@ -211,6 +212,10 @@ $('progress').onclick = () => panes.select('tasks');
 $('workflow').onclick = () => {
   current.workflow = !current.workflow;
   $('workflow').setAttribute('aria-pressed', current.workflow);
+};
+$('persist').onclick = () => {
+  current.persist = !current.persist;
+  $('persist').setAttribute('aria-pressed', current.persist);
 };
 $('new-chat').onclick = create;
 $('toggle-sidebar').onclick = () => {

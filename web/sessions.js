@@ -6,7 +6,7 @@ export function newSession(settings = {}) {
     messages: [], log: [], plan: [], todo: [], context: 0, unread: false, failed: false,
     original: new Map(), // path -> content before this chat first changed it (null: did not exist)
     undo: new Map(),     // path -> { before, after } for the latest turn
-    model: '', mode: 'ask', effort: 'medium', workflow: false, ...settings,
+    model: '', mode: 'ask', effort: 'medium', workflow: false, persist: false, ...settings,
   };
 }
 

@@ -54,7 +54,7 @@ export function sidePanes(getFs, getSession) {
     const session = getSession();
     const running = session?.log.filter(e => e.name === 'agent' && e.state === 'running') ?? [];
     const parts = [
-      ...session?.plan.length ? steps('Workflow', session.plan) : [],
+      ...session?.plan.length ? steps('Steps', session.plan) : [],
       ...session?.todo.length ? steps('To do', session.todo) : [],
       ...running.length ? steps('Helpers', running.map(e => ({ title: e.args.task.slice(0, 160), status: 'doing' }))) : [],
     ];

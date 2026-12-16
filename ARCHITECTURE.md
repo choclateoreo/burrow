@@ -22,6 +22,7 @@ exposing the owner's key. Plain ES modules, no framework, no runtime dependencie
 | `web/sessions.js` | Saved chats in IndexedDB, and the one-time move from localStorage. |
 | `web/run.js` | Runs the agent for several chats at once, without touching the page. |
 | `web/view.js`, `spinner.js`, `sound.js` | Transcript and session list, working line, finish chime. |
+| `web/persist.js` | Persist mode: the reviewer panel and the fix loop. |
 | `web/diff.js` | Line diff and folding. |
 | `web/render.js` | DOM helpers, safe markdown, diff view, tool entry and step rendering. |
 | `web/dialogs.js` | Settings and skills dialogs, workspace skill loading. |

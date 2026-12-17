@@ -117,9 +117,9 @@ export function createRunner({ getFs, makeLLM, getSkills, save, notify }) {
     return ok;
   }
 
-  const send = (session, { prompt, shown, workflow, persist }) => start(session, async (llm, signal, onEvent, run) => {
+  const send = (session, { prompt, shown, workflow, persist, images = [] }) => start(session, async (llm, signal, onEvent, run) => {
     session.title ||= titleFrom(shown);
-    add(session, { kind: 'user', text: shown });
+    add(session, { kind: 'user', text: shown, ...(images.length ? { images } : {}) });
     session.plan = []; session.todo = []; session.undo = new Map();
     emit(session, 'progress');
     session.updated = Date.now();
@@ -129,7 +129,7 @@ export function createRunner({ getFs, makeLLM, getSkills, save, notify }) {
       llm, signal, onEvent, messages: session.messages, fs: recording(session, fs), skills: await getSkills(fs),
       effort: session.effort, mode: session.mode, confirm: request => confirm(session, run, request),
     };
-    session.messages.push({ role: 'user', content: prompt });
+    session.messages.push({ role: 'user', content: prompt, ...(images.length ? { images } : {}) });
     let done;
     if (workflow) {
       const earlier = session.messages.slice(0, -1);

@@ -96,10 +96,13 @@
         </div>
       </div>
       <div class="box">
+        <div id="attachments" hidden></div>
         <textarea id="input" rows="1" aria-label="Message" aria-autocomplete="list" aria-controls="commands" placeholder="Describe a change, or type / for commands"></textarea>
         <div class="controls">
           <label class="chip"><span class="sr">Permissions</span><select id="mode"></select></label>
           <label class="sr"><span class="sr">Model</span><select id="model" tabindex="-1"><option value="">Looking for models…</option></select></label>
+          <button id="attach" type="button" class="chip" aria-label="Add pictures" title="Add pictures (or paste or drop them)">+</button>
+          <input id="attach-file" type="file" accept="image/*" multiple hidden>
           <button id="pick" type="button" class="chip" popovertarget="pick-menu" aria-haspopup="true" aria-expanded="false" title="Model and effort"></button>
           <button id="load" type="button" class="chip" hidden>Load</button>
           <label class="sr"><span class="sr">Effort</span><select id="effort" tabindex="-1"></select></label>

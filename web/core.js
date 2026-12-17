@@ -1,6 +1,6 @@
 // The agent loop: ask the model, run the tools it calls, repeat until it stops calling them.
 import { TOOLS, parseToolCalls, stripThinking, cutInventedResults } from './protocol.js';
-import { runTool, availableTools } from './tools.js';
+import { runTool, availableTools, linkGiven } from './tools.js';
 
 export { MODES } from './tools.js';
 export { BUILTIN_SKILLS, parseSkill } from './skills.js';
@@ -45,13 +45,14 @@ Put real values in place of the example ones; never guess a file name. For a too
 }
 
 // shortcut: 3 characters per token is a cautious guess, switch to a real tokenizer if contexts get tight.
-const size = messages => messages.reduce((n, m) => n + m.content.length + 12, 0) / 3;
+const IMAGE_COST = 3000; // characters, about a thousand tokens
+const size = messages => messages.reduce((n, m) => n + m.content.length + 12 + (m.images?.length ?? 0) * IMAGE_COST, 0) / 3;
 const OLD = '[older result removed to save space; run the tool again if you need it]';
 
 // Returns a shorter copy that fits, always keeping the system prompt, `task` and the latest exchange.
 // The stored conversation is never changed.
 export function fitContext(messages, budget, task) {
-  const out = messages.map(m => ({ role: m.role, content: m.content, pinned: m === task }));
+  const out = messages.map(m => ({ role: m.role, content: m.content, ...(m.images ? { images: m.images } : {}), pinned: m === task }));
   for (let i = 1; i < out.length - 2 && size(out) > budget; i++) {
     if (out[i].role === 'user' && out[i].content.startsWith('<result')) out[i].content = OLD;
   }
@@ -65,7 +66,7 @@ export function fitContext(messages, budget, task) {
       m.content = `${m.content.slice(0, m.content.length - extra)}\n[cut to fit this model's memory]`;
     }
   }
-  return out.map(({ role, content }) => ({ role, content }));
+  return out.map(({ role, content, images }) => ({ role, content, ...(images ? { images } : {}) }));
 }
 
 async function ask({ llm, messages, task, effort, signal, onDelta, onFinish, onNotice }) {
@@ -90,15 +91,17 @@ export async function runAgent(options) {
   const onEvent = options.onEvent ?? (() => {});
   const changed = new Set();
   const system = { role: 'system', content: await systemPrompt({ fs, mode, skills, role, isSubagent, reviewOnly, noTools }) };
+  // A helper's first message was written by the model, so its links count only if they were already allowed.
+  const linkAllowed = url => linkGiven(url, options.linkAllowed ? messages.slice(1) : messages) || !!options.linkAllowed?.(url);
   const runSubagent = async task => {
     const sub = await runAgent({
-      ...options, role: undefined, messages: [{ role: 'user', content: task }], isSubagent: true,
+      ...options, role: undefined, messages: [{ role: 'user', content: task }], isSubagent: true, linkAllowed,
       onEvent: e => onEvent({ agent: 'helper', ...e }),
     });
     sub.changed.forEach(p => changed.add(p));
     return sub.text || '(the helper gave no answer)';
   };
-  const ctx = { fs, mode, skills, signal, confirm, onEvent, changed, runSubagent, isSubagent, reviewOnly, noTools };
+  const ctx = { linkAllowed, fs, mode, skills, signal, confirm, onEvent, changed, runSubagent, isSubagent, reviewOnly, noTools };
   const task = messages.at(-1);
   let verifyLeft = EFFORT[effort].verify;
   const failed = new Map(); // how often each exact call has failed since the last success

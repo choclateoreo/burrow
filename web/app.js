@@ -1,4 +1,5 @@
 // Wires the chats, the runner and the screen together.
+import { imageInput, takeImages, hasImages } from './images.js';
 import { EFFORT, MODES } from './core.js';
 import { memoryWorkspace, folderWorkspace, desktopWorkspace } from './workspace.js';
 import { el } from './render.js';
@@ -24,6 +25,7 @@ let backend = indexedBackend();
 const drafts = new Map(); // chat id -> text typed but not sent
 
 const picker = modelPicker(setStatus);
+imageInput(setStatus);
 const panes = sidePanes(() => workspace, () => current);
 const runner = createRunner({
   getFs: () => workspace,
@@ -107,10 +109,12 @@ async function remove(session) {
 const note = (text, bad) => { runner.notice(current, text, bad); backend.put(current).catch(() => {}); };
 
 function work(prompt, shown, workflow) {
+  if (hasImages() && workflow) return setStatus('Pictures work in normal chats. Turn Workflow off, or remove them.');
+  if (hasImages() && !picker.sees()) return setStatus('This model cannot see pictures. Pick one marked "sees pictures", or remove them.');
   current.model = $('model').value;
   $('input').value = '';
   grow();
-  return runner.send(current, { prompt, shown, workflow, persist: current.persist });
+  return runner.send(current, { prompt, shown, workflow, persist: current.persist, images: takeImages() });
 }
 
 const COMMANDS = {
@@ -148,7 +152,7 @@ function choose(id, value) {
 }
 
 async function submit() {
-  const text = $('input').value.trim();
+  const text = $('input').value.trim() || (hasImages() ? 'Look at this picture.' : '');
   if (!text) return;
   unlockSound();
   const [, name, rest] = /^\/([\w-]+)\s*([\s\S]*)$/.exec(text) ?? [];

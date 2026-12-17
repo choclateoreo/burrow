@@ -28,7 +28,7 @@ function draw() {
   let n = 0;
   const groups = [...model.children].map(group => el('div', { role: 'group', 'aria-label': group.label ?? '' },
     group.label ? el('p', { className: 'head' }, group.label) : null,
-    ...[...(group.tagName === 'OPTGROUP' ? group.children : [group])].map(o => row(o, model, '', ++n <= 9 ? String(n) : ''))));
+    ...[...(group.tagName === 'OPTGROUP' ? group.children : [group])].map(o => row(o, model, 'vision' in o.dataset ? 'sees pictures' : '', ++n <= 9 ? String(n) : ''))));
   const more = el('button', { type: 'button', className: 'item effort', 'aria-expanded': 'false' }, el('span', {}, 'Effort'),
     el('span', { className: 'grow' }), el('span', { className: 'note' }, `${nameOf(effort).replace(/ effort$/, '')} ›`));
   more.onclick = () => { sub.hidden = !sub.hidden; more.setAttribute('aria-expanded', String(!sub.hidden)); };

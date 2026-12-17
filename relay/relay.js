@@ -44,7 +44,14 @@ export function tooMany(ip, now = Date.now()) {
   return recent.length > PER_MINUTE;
 }
 
-const isText = m => m && ['system', 'user', 'assistant'].includes(m.role) && typeof m.content === 'string';
+const MAX_SENT = 3_500_000; // with pictures; the text alone still has to fit MAX_BODY
+const PICTURE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const isPart = p => (p?.type === 'text' && typeof p.text === 'string') || (p?.type === 'image_url' && typeof p.image_url?.url === 'string' && PICTURE.test(p.image_url.url));
+const isText = m => m && ['system', 'user', 'assistant'].includes(m.role)
+  && (typeof m.content === 'string' || (m.role === 'user' && Array.isArray(m.content) && m.content.length > 0 && m.content.every(isPart)));
+const cleanPart = p => p.type === 'text' ? { type: 'text', text: p.text } : { type: 'image_url', image_url: { url: p.image_url.url } };
+const hasPicture = messages => messages.some(m => Array.isArray(m.content));
+const textSize = messages => messages.flatMap(m => m.content).reduce((n, c) => n + (typeof c === 'string' ? c : c.text ?? '').length, 0);
 
 // Only known fields are passed on, so nobody can use the key for paid models or extras.
 export function cleanRequest(input) {
@@ -53,8 +60,9 @@ export function cleanRequest(input) {
   const wanted = Number.isInteger(input.max_tokens) && input.max_tokens > 0 ? input.max_tokens : 2048;
   const effort = input.reasoning?.effort;
   return {
-    models: [input.model, ...BACKUPS.filter(id => id !== input.model)],
-    messages: input.messages.map(({ role, content }) => ({ role, content })),
+    // The backups may not see pictures.
+    models: hasPicture(input.messages) ? [input.model] : [input.model, ...BACKUPS.filter(id => id !== input.model)],
+    messages: input.messages.map(({ role, content }) => ({ role, content: typeof content === 'string' ? content : content.map(cleanPart) })),
     max_tokens: Math.min(wanted, MAX_TOKENS),
     stream: true,
     ...(['low', 'medium', 'high'].includes(effort) ? { reasoning: { effort } } : {}),
@@ -64,7 +72,7 @@ export function cleanRequest(input) {
 // Returns a good Groq reply, or null to keep the OpenRouter answer.
 async function askGroq({ messages, max_tokens }, signal) {
   const key = process.env.GROQ_API_KEY;
-  if (!key || messages.reduce((n, m) => n + m.content.length, 0) > GROQ.maxChars) return null;
+  if (!key || hasPicture(messages) || textSize(messages) > GROQ.maxChars) return null;
   const res = await fetch(GROQ.url, {
     method: 'POST', signal, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: GROQ.model, messages, max_tokens: Math.min(max_tokens, GROQ.maxTokens), stream: true, reasoning_effort: 'low' }),
@@ -90,7 +98,8 @@ export async function models(request) {
   if (!res?.ok) return fail(502, 'The model service did not answer.', origin);
   const { data } = await res.json();
   const free = data.filter(m => FREE.test(m.id) && m.architecture?.output_modalities?.includes('text') !== false)
-    .map(m => ({ id: m.id, name: m.name, context_length: m.context_length }));
+    .map(m => ({ id: m.id, name: m.name, context_length: m.context_length,
+      vision: !!m.architecture?.input_modalities?.includes('image') }));
   if (process.env.GROQ_API_KEY) free.push(SHARED);
   return reply(200, JSON.stringify({ data: free }), origin, { 'Cache-Control': 'public, s-maxage=600' });
 }
@@ -105,8 +114,9 @@ export async function chat(request) {
   let body;
   try {
     const text = await request.text();
-    if (text.length > MAX_BODY) return fail(413, 'The conversation is too long. Use /compact.', origin);
+    if (text.length > MAX_SENT) return fail(413, 'The conversation is too long. Use /compact.', origin);
     body = cleanRequest(JSON.parse(text));
+    if (textSize(body.messages) > MAX_BODY) return fail(413, 'The conversation is too long. Use /compact.', origin);
   } catch (e) {
     return fail(400, e instanceof SyntaxError ? 'Not valid JSON.' : e.message, origin);
   }

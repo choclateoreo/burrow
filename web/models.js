@@ -36,7 +36,7 @@ export function modelPicker(setStatus) {
     $('model').replaceChildren(...Object.entries(GROUPS).map(([provider, label]) => {
       const group = models.filter(m => m.provider === provider);
       return group.length ? el('optgroup', { label }, ...group.map(m =>
-        el('option', { value: keyOf(m) }, m.label + (m.size ? `, ${gigabytes(m.size)}` : '')))) : null;
+        el('option', { value: keyOf(m), ...(m.vision ? { 'data-vision': '' } : {}) }, m.label + (m.size ? `, ${gigabytes(m.size)}` : '')))) : null;
     }).filter(Boolean));
     if (!models.length) $('model').append(el('option', { value: '' }, 'No model available'));
     const saved = load('model', '');
@@ -57,7 +57,7 @@ export function modelPicker(setStatus) {
     const model = models.find(m => keyOf(m) === key) ?? selected();
     if (!model) throw new Error('There is no model to use yet. Open Settings to add an API key or connect Ollama.');
     if (model.provider === 'browser' && loadedKey !== keyOf(model)) report(`Loading ${model.label}`);
-    const llm = await abortable(createLLM({ ...model, others: nextBest(models, model), backups: backupsFor(models, model), settings: getSettings() }, getSettings(), report, signal), signal);
+    const llm = await abortable(createLLM({ ...model, others: nextBest(models, model), visionIds: models.filter(m => m.vision).map(m => m.id), backups: backupsFor(models, model), settings: getSettings() }, getSettings(), report, signal), signal);
     if (model.provider === 'browser') { loadedKey = keyOf(model); changed(); }
     return llm;
   }
@@ -73,5 +73,5 @@ export function modelPicker(setStatus) {
     $('load').disabled = true;
     try { await ensure($('model').value); setStatus('Model ready'); } catch (e) { setStatus(e.message); } finally { $('load').disabled = false; }
   };
-  return { refresh, ensure, choose };
+  return { refresh, ensure, choose, sees: () => !!selected()?.vision };
 }

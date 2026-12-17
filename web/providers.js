@@ -41,6 +41,25 @@ const SERVICES = [
   { name: 'Cerebras', key: /^csk-/, url: 'https://api.cerebras.ai/v1', context: 7500, pick: [/gpt-oss-120b/, /qwen/] },
   { name: 'Hugging Face', key: /^hf_/, url: 'https://router.huggingface.co/v1', pick: [/Qwen.*Coder/i, /gpt-oss-120b/] },
 ];
+// Models that can look at pictures, for lists that do not say.
+const SEES = /gemini|gemma-?[34]|qwen-?3\.[5-9]|llava|pixtral|llama-?4|vision|moondream|minicpm-v|[-_]vl\b|omni/i;
+const PICTURES = 4; // the newest ones; older ones are left out to keep requests small
+
+// Our messages hold pictures in `images`. `shape` writes a message the way one service wants it.
+function withPictures(messages, sees, shape) {
+  let room = sees ? PICTURES : 0;
+  return messages.toReversed().map(({ images = [], ...m }) => {
+    const sent = images.slice(0, room);
+    room -= sent.length;
+    // Without this, agents look for the picture among the files.
+    if (sent.length) return shape({ ...m, content: `${m.content}\n[${sent.length} attached: look at the picture in this message directly; it is not a file in the workspace]` }, sent);
+    return images.length ? { ...m, content: `${m.content}\n[picture not shown to this model]` } : m;
+  }).reverse();
+}
+const openaiShape = ({ role, content }, images) => ({ role, content: [{ type: 'text', text: content },
+  ...images.map(url => ({ type: 'image_url', image_url: { url } }))] });
+const ollamaShape = (m, images) => ({ ...m, images: images.map(url => url.slice(url.indexOf(',') + 1)) });
+
 const NOT_CHAT = /whisper|embed|tts|guard|image|audio|orpheus|imagen|veo|live|transcri|rerank|moderation/i;
 
 // The services there are keys for, each with its own settings. A custom API address gets every key, as before.
@@ -95,7 +114,11 @@ export async function listModels(settings, { ollama: wantOllama = true } = {}) {
 async function listOllama(s) {
   const res = await ollamaFetch(s, '/api/tags', { signal: AbortSignal.timeout(5000) });
   const { models = [] } = await res.json();
-  return models.map(m => ({ id: m.name, label: m.name, provider: 'ollama', size: m.size }));
+  return Promise.all(models.map(async m => {
+    const can = m.capabilities ?? await ollamaFetch(s, '/api/show', postJson({ model: m.name }, AbortSignal.timeout(5000)))
+      .then(r => r.json()).then(show => show.capabilities).catch(() => null);
+    return { id: m.name, label: m.name, provider: 'ollama', size: m.size, vision: can ? can.includes('vision') : SEES.test(m.name) };
+  }));
 }
 
 async function listApi(s, provider = 'api') {
@@ -110,7 +133,8 @@ async function listApi(s, provider = 'api') {
   // Models built only to emit tool calls cannot hold a conversation or finish a task.
   data = data.filter(m => !/toolcall/i.test(m.id));
   data.sort((a, b) => rank(a) - rank(b));
-  return data.map(m => ({ id: m.id, label: m.name || m.id, provider, contextTokens: m.context_length }));
+  return data.map(m => ({ id: m.id, label: m.name || m.id, provider, contextTokens: m.context_length,
+    vision: m.vision ?? m.architecture?.input_modalities?.includes('image') ?? SEES.test(m.id) }));
 }
 
 export async function createLLM(model, settings, onProgress = () => {}, signal) {
@@ -195,7 +219,7 @@ async function ollamaLLM(model, s, loadSignal) {
     contextTokens,
     async stream({ messages, maxTokens, effort, signal, onDelta, onFinish }) {
       const body = {
-        model: model.id, messages, stream: true, options: { num_ctx: contextTokens, num_predict: maxTokens },
+        model: model.id, messages: withPictures(messages, show.capabilities?.includes('vision'), ollamaShape), stream: true, options: { num_ctx: contextTokens, num_predict: maxTokens },
       };
       if (canThink) body.think = effort === 'high' || effort === 'max'; // thinking spends the same token budget
       const res = await ollamaFetch(s, '/api/chat', postJson(body, signal));
@@ -247,7 +271,7 @@ async function patientFetch(target, body, spare, signal, onNotice) {
     if (s.relay || isOpenRouter(s.apiUrl)) body.reasoning = { effort: target.effort }; else delete body.reasoning;
     const fitted = target.context ? fitContext(body.messages, target.context - Math.min(body.max_tokens, target.context / 3)) : body.messages;
     const max_tokens = target.context ? Math.min(body.max_tokens, Math.floor(target.context / 3)) : body.max_tokens;
-    try { return await apiFetch(s, '/chat/completions', postJson({ ...body, model: target.id, messages: fitted, max_tokens }, signal)); } catch (e) {
+    try { return await apiFetch(s, '/chat/completions', postJson({ ...body, model: target.id, messages: withPictures(fitted, target.sees, openaiShape), max_tokens }, signal)); } catch (e) {
       if (!e.rateLimited && !(spare.length && /API error (402|413)|rejected the key/.test(e.message))) throw e;
       // The relay's own limits cover all its models, so only another service helps there.
       const shared = /too many requests|used up for today/i.test(e.message);
@@ -281,13 +305,13 @@ function apiLLM(model, s) {
   if (!s.apiKey && isOpenRouter(s.apiUrl)) throw new Error('Add your OpenRouter API key in settings first.');
   let standIn = ''; // the model answering in place of the chosen one, if any
   // Moves on when a model is too busy, and stays there for this job.
-  const target = { id: model.id, s };
+  const target = { id: model.id, s, sees: model.vision };
   const usable = services(model.settings);
   const spare = [
-    ...(model.others ?? []).map(id => ({ id, s })),
+    ...(model.others ?? []).map(id => ({ id, s, sees: model.visionIds?.includes(id) })),
     ...(model.backups ?? []).map(m => {
       const service = usable.find(x => x.name === m.service);
-      return service && { id: m.id, s: { ...service.s, name: service.name }, context: service.context };
+      return service && { id: m.id, s: { ...service.s, name: service.name }, context: service.context, sees: m.vision };
     }).filter(Boolean),
   ].filter(x => x.id !== model.id || x.s.apiUrl !== s.apiUrl);
   return {
@@ -310,7 +334,9 @@ function apiLLM(model, s) {
   async function once({ messages, maxTokens, effort, signal, onDelta, onFinish, onNotice }) {
       const body = { messages, stream: true, max_tokens: maxTokens };
       target.effort = effort === 'max' ? 'high' : effort;
-      const res = await patientFetch(target, body, spare, signal, onNotice);
+      // With a picture to look at, move only to models that can see it.
+      const able = messages.some(m => m.images) ? spare.filter(x => x.sees) : spare;
+      const res = await patientFetch(target, body, able, signal, onNotice);
       const current = target.id;
       let text = '', finish;
       for await (const line of readLines(res.body)) {
@@ -420,7 +446,7 @@ async function browserLLM(model, onProgress) {
     signal?.addEventListener('abort', interrupt);
     let text = '', finish;
     try {
-      const chunks = await engine.chat.completions.create({ messages, stream: true, max_tokens: maxTokens,
+      const chunks = await engine.chat.completions.create({ messages: withPictures(messages, false), stream: true, max_tokens: maxTokens,
         ...(model.chatOnly ? { temperature: 0.2, top_p: 0.9 } : {}) }); // the settings SmolLM2 recommends; it rambles at the default
       for await (const chunk of chunks) {
         const delta = chunk.choices[0]?.delta?.content;

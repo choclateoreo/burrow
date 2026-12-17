@@ -10,6 +10,7 @@ export const TOOLS = {
   delete_file: { kind: 'edit', params: ['path'], help: 'delete a file' },
   run_command: { kind: 'run', params: ['command'], help: 'run a command in the project folder' },
   run_js: { kind: 'run', params: ['code'], help: 'run JavaScript in a sandbox without files or network; returns console output' },
+  read_link: { kind: 'read', params: ['url'], help: 'read a web page the user gave a link to, or one linked from a page you read' },
   todo: { kind: 'read', params: ['items'], help: 'track a multi-step task, one line each: [ ] open, [~] doing, [x] done' },
   skill: { kind: 'read', params: ['name'], help: 'load the instructions of a skill' },
   agent: { kind: 'read', params: ['task'], help: 'give a self-contained task to a helper with fresh memory' },

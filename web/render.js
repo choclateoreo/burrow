@@ -107,7 +107,10 @@ function approval(entry, answer) {
 
 // One entry of the visible conversation. Entries are plain data so they can be stored.
 export function entryNode(entry, { expanded = false, answer } = {}) {
-  if (entry.kind === 'user') return el('div', { className: 'entry user' }, entry.text);
+  if (entry.kind === 'user') {
+    const pics = entry.images?.length ? el('div', { className: 'pics' }, ...entry.images.map(src => el('img', { src, alt: 'Attached picture' }))) : null;
+    return el('div', { className: 'entry user' }, pics, entry.text);
+  }
   if (entry.kind === 'notice') return el('p', { className: `entry notice${entry.bad ? ' bad' : ''}` }, entry.text);
   const agent = entry.agent ? el('span', { className: 'agent' }, entry.agent) : null;
   if (entry.kind === 'text') {

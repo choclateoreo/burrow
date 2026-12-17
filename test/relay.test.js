@@ -40,7 +40,7 @@ test('the model list has the shape the website expects, free models only', async
     { id: 'a/b:free', name: 'B', context_length: 1000, pricing: {} }, { id: 'a/paid', name: 'P' }, { id: '~a/latest:free', name: 'L' }] }));
   const res = await models(new Request('https://relay.test/'));
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { data: [{ id: 'a/b:free', name: 'B', context_length: 1000 }] });
+  assert.deepEqual(await res.json(), { data: [{ id: 'a/b:free', name: 'B', context_length: 1000, vision: false }] });
 });
 
 test('a used-up key hands over to the next one', async t => {

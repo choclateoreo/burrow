@@ -34,6 +34,28 @@ export function linkGiven(url, messages) {
     .some(found => [found, found.replace(/[).,;:!?\]]+$/, '')].some(x => bare(x) === bare(url)));
 }
 
+// Opens the links in a message before the model sees it. Small models otherwise answer from memory and make pages up.
+const LINKS = 3, LINK_TEXT = 6000; // characters for all pages together; read_link can fetch more
+export async function openLinks(text, signal, say) {
+  if (!CLOUD_URL) return '';
+  const links = [...new Set((text.match(/https?:\/\/[^\s<>"'`]+/gi) ?? []).map(url => {
+    const end = url.replace(/[.,;:!?\]*]+$/, '');
+    return end.endsWith(')') && !end.includes('(') ? end.slice(0, -1) : end;
+  }))].filter(url => URL.canParse(url) && !/^(localhost|127\.|\[::1\])/.test(new URL(url).hostname)).slice(0, LINKS);
+  const pages = await Promise.all(links.map(async url => {
+    try {
+      const page = (await readLink(url, { linkAllowed: () => true, signal })).slice(0, Math.floor(LINK_TEXT / links.length));
+      say(`Opened ${url}`);
+      return page;
+    } catch (e) {
+      signal?.throwIfAborted();
+      say(`Could not open ${url}: ${e.message}`);
+      return `[${url} could not be opened: ${e.message} Say so; do not guess what it says.]`;
+    }
+  }));
+  return pages.map(page => `\n\n${page}`).join('');
+}
+
 async function readLink(url, { linkAllowed, signal }) {
   if (!linkAllowed(url)) throw new Error('Only links the user gave, or links on a page you read, can be opened. Ask the user for the link.');
   const res = await fetch(`${CLOUD_URL}/link`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' },

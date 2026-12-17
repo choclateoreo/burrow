@@ -46,7 +46,7 @@ Burrow is not code-signed, so your computer warns that the publisher is unknown.
 - **Approvals** appear inside the chat with the diff or command.
 - A short chime plays when a task finishes. Turn it off in Settings.
 - **Pictures:** press +, paste or drop up to 4. Pick a model marked "sees pictures"; not in Workflow mode.
-- **Links:** put a link in your message and the agent can read that page through the relay. Pages that need a
+- **Links:** pages you link to (up to 3, starting with http) are opened through the relay before the model answers. Pages that need a
   login, block automatic readers or only work with JavaScript cannot be read. Private network addresses are refused.
 - **Keys:** Esc stops, Ctrl+O shows all tool details, Alt+N new chat, Alt+M changes the permission mode,
   Alt+1 to Alt+4 open the side tabs.

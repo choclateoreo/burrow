@@ -3,6 +3,7 @@
 import { runAgent, compact } from './core.js';
 import { runWorkflow } from './workflow.js';
 import { runPanel } from './persist.js';
+import { openLinks } from './tools.js';
 import { normalizePath } from './workspace.js';
 import { titleFrom } from './sessions.js';
 
@@ -124,6 +125,7 @@ export function createRunner({ getFs, makeLLM, getSkills, save, notify }) {
     emit(session, 'progress');
     session.updated = Date.now();
     await store(session);
+    prompt += await openLinks(shown, signal, text => notice(session, text));
     const fs = getFs();
     const options = {
       llm, signal, onEvent, messages: session.messages, fs: recording(session, fs), skills: await getSkills(fs),

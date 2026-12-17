@@ -65,9 +65,9 @@ export function diff(before, after) {
 
 const VERBS = {
   list_files: 'List', read_file: 'Read', search: 'Search', write_file: 'Write', edit_file: 'Update', delete_file: 'Delete',
-  run_command: 'Run', run_js: 'RunJS', todo: 'UpdateTodos', skill: 'Skill', agent: 'Task',
+  run_command: 'Run', run_js: 'RunJS', read_link: 'Open', todo: 'UpdateTodos', skill: 'Skill', agent: 'Task',
 };
-const subject = args => String(args.path ?? args.command ?? args.pattern ?? args.name ?? args.task ?? '').split('\n')[0].slice(0, 120);
+const subject = args => String(args.path ?? args.url ?? args.command ?? args.pattern ?? args.name ?? args.task ?? '').split('\n')[0].slice(0, 120);
 
 export const toolTitle = (name, args) => `${VERBS[name] ?? name}(${subject(args)})`;
 

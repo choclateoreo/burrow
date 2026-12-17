@@ -2,6 +2,7 @@
 import { CLOUD_URL } from './config.js';
 import { abortable } from './workspace.js';
 import { fitContext } from './core.js';
+import { countUsage } from './usage.js';
 
 const DEFAULTS = { ollamaUrl: 'http://localhost:11434', apiUrl: 'https://openrouter.ai/api/v1', apiKey: '' };
 
@@ -223,15 +224,23 @@ async function ollamaLLM(model, s, loadSignal) {
       };
       if (canThink) body.think = effort === 'high' || effort === 'max'; // thinking spends the same token budget
       const res = await ollamaFetch(s, '/api/chat', postJson(body, signal));
-      let text = '';
-      for await (const line of readLines(res.body)) {
-        const chunk = JSON.parse(line);
-        if (chunk.error) throw new Error(`Ollama: ${chunk.error}`);
-        const delta = chunk.message?.content;
-        if (delta) { text += delta; onDelta?.(delta); }
-        if (chunk.done) { onFinish?.(chunk.done_reason); return text; }
+      let text = '', used;
+      try {
+        for await (const line of readLines(res.body)) {
+          const chunk = JSON.parse(line);
+          if (chunk.error) throw new Error(`Ollama: ${chunk.error}`);
+          const delta = chunk.message?.content;
+          if (delta) { text += delta; onDelta?.(delta); }
+          if (chunk.done) {
+            if (chunk.eval_count) used = { input: chunk.prompt_eval_count ?? 0, output: chunk.eval_count };
+            onFinish?.(chunk.done_reason);
+            return text;
+          }
+        }
+        throw new Error('Ollama closed the connection before the reply was finished.');
+      } finally {
+        if (used || text) countUsage('Ollama', messages, text, used);
       }
-      throw new Error('Ollama closed the connection before the reply was finished.');
     },
   };
 }
@@ -338,22 +347,30 @@ function apiLLM(model, s) {
       const able = messages.some(m => m.images) ? spare.filter(x => x.sees) : spare;
       const res = await patientFetch(target, body, able, signal, onNotice);
       const current = target.id;
-      let text = '', finish;
-      for await (const line of readLines(res.body)) {
-        if (!line.startsWith('data:')) continue; // SSE comments are keep-alives
-        const data = line.slice(5).trim();
-        if (data === '[DONE]') { finish ??= 'stop'; break; }
-        const chunk = JSON.parse(data);
-        if (chunk.error) throw new Error(`API: ${chunk.error.message || chunk.error}`);
-        if (target.s.relay && chunk.model && !current.startsWith('burrow/')) { // burrow/ names are ours, not a model's
-          // Names may gain a date, as in google/gemma-4-31b-it-20260402:free.
-          const now = chunk.model.startsWith(current.replace(/:free$/, '')) ? '' : chunk.model.replace(/:free$/, '');
-          if (now && now !== standIn) onNotice?.(`${current === model.id ? model.label : current.replace(/:free$/, '')} is busy right now, so ${now} is answering instead.`);
-          standIn = now;
+      let text = '', finish, used;
+      let service = SERVICES.find(x => target.s.apiUrl.startsWith(x.url))?.name ?? (target.s.relay ? 'OpenRouter' : 'Other API');
+      try {
+        for await (const line of readLines(res.body)) {
+          if (!line.startsWith('data:')) continue; // SSE comments are keep-alives
+          const data = line.slice(5).trim();
+          if (data === '[DONE]') { finish ??= 'stop'; break; }
+          const chunk = JSON.parse(data);
+          if (chunk.error) throw new Error(`API: ${chunk.error.message || chunk.error}`);
+          if (chunk.x_groq) service = 'Groq'; // the relay may answer with either
+          const count = chunk.usage ?? chunk.x_groq?.usage;
+          if (count) used = { input: count.prompt_tokens ?? 0, output: count.completion_tokens ?? 0 };
+          if (target.s.relay && chunk.model && !current.startsWith('burrow/')) { // burrow/ names are ours, not a model's
+            // Names may gain a date, as in google/gemma-4-31b-it-20260402:free.
+            const now = chunk.model.startsWith(current.replace(/:free$/, '')) ? '' : chunk.model.replace(/:free$/, '');
+            if (now && now !== standIn) onNotice?.(`${current === model.id ? model.label : current.replace(/:free$/, '')} is busy right now, so ${now} is answering instead.`);
+            standIn = now;
+          }
+          const delta = chunk.choices?.[0]?.delta?.content;
+          if (delta) { text += delta; onDelta?.(delta); }
+          finish = chunk.choices?.[0]?.finish_reason || finish;
         }
-        const delta = chunk.choices?.[0]?.delta?.content;
-        if (delta) { text += delta; onDelta?.(delta); }
-        finish = chunk.choices?.[0]?.finish_reason || finish;
+      } finally {
+        if (used || text) countUsage(service, messages, text, used);
       }
       if (!finish) throw new Error('The API closed the connection before the reply was finished.');
       onFinish?.(finish);
@@ -458,6 +475,7 @@ async function browserLLM(model, onProgress) {
       throw e;
     } finally {
       signal?.removeEventListener('abort', interrupt);
+      if (text) countUsage('In this browser', messages, text);
     }
     signal?.throwIfAborted();
     onFinish?.(finish);

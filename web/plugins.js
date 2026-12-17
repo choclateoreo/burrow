@@ -1,6 +1,7 @@
-// The Plugins page (connectors and skills), and chat search.
+// The Plugins and Usage pages, and chat search.
 import { el } from './render.js';
 import { allSkills } from './dialogs.js';
+import { usageRows, clearUsage } from './usage.js';
 
 const $ = id => document.getElementById(id);
 const page = $('plugins'), query = $('plugin-search');
@@ -50,6 +51,12 @@ for (const button of page.querySelectorAll('[data-tab]')) button.onclick = () =>
   draw();
 };
 $('open-skills').addEventListener('click', () => page.close());
+
+const drawUsage = () => $('usage-rows').replaceChildren(...usageRows().map(row => el('tr', {}, el('th', { scope: 'row' }, row.name),
+  ...['input', 'output', 'today', 'total'].map(key => el('td', {}, (row.estimated && row[key] ? '~' : '') + row[key].toLocaleString())))));
+$('open-usage').onclick = () => { drawUsage(); $('usage').showModal(); };
+$('usage-close').onclick = () => $('usage').close();
+$('usage-reset').onclick = () => { if (confirm('Set all token counts back to zero?')) { clearUsage(); drawUsage(); } };
 
 // Search filters the chat list; the list is redrawn often, so filter again after each redraw.
 const search = $('chat-search'), list = $('sessions');

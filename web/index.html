@@ -31,6 +31,7 @@
     <details id="more">
       <summary class="row"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h.01M8 8h.01M13 8h.01"/></svg> More</summary>
       <button id="open-settings" type="button" class="row">Settings</button>
+      <button id="open-usage" type="button" class="row">Usage</button>
       <button id="open-account" type="button" class="row">Log in</button>
       <a id="download" class="row" target="_blank" rel="noopener" hidden>Get the app</a>
     </details>
@@ -153,6 +154,18 @@
 
 <div id="pick-menu" popover aria-label="Model and effort"></div>
 <div id="effort-menu" hidden></div>
+
+<dialog id="usage" aria-labelledby="usage-title">
+  <h2 id="usage-title">Token usage</h2>
+  <div class="wide"><table>
+    <thead><tr><th scope="col">Service</th><th scope="col">Sent</th><th scope="col">Received</th><th scope="col">Today</th><th scope="col">Total</th></tr></thead>
+    <tbody id="usage-rows"></tbody>
+  </table></div>
+  <p class="note">Counted in this browser only, starting from version 0.4.5. ~ means partly estimated.
+    For a whole account, see <a href="https://openrouter.ai/activity" target="_blank" rel="noopener">OpenRouter</a>
+    or <a href="https://console.groq.com/dashboard/usage" target="_blank" rel="noopener">Groq</a>.</p>
+  <div class="actions"><button id="usage-reset" type="button">Reset</button><button id="usage-close" type="button" class="primary">Close</button></div>
+</dialog>
 
 <dialog id="plugins" aria-labelledby="plugins-title">
   <div class="top"><h2 id="plugins-title">Plugins</h2><button id="plugins-close" type="button" class="icon" aria-label="Close">✕</button></div>

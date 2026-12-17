@@ -1,7 +1,7 @@
 {
   "name": "burrow",
   "productName": "Burrow",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "A free coding agent for open-source models",
   "author": {
     "name": "Burrow contributors",

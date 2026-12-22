@@ -2,3 +2,4 @@
 # Unchanged files come back as a small "304 Not Modified".
 /*
   Cache-Control: no-cache
+  Content-Security-Policy: frame-ancestors 'self'

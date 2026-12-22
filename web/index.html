@@ -187,7 +187,7 @@
     <p class="note">If Ollama is running but no models appear, it may be refusing this page. Start it with the environment variable <code>OLLAMA_ORIGINS</code> set to <code id="origin"></code>.</p>
     <label>API address<input id="apiUrl" type="url" required></label>
     <label>API keys, separated by commas (OpenRouter, Groq, Gemini, Cerebras, Hugging Face)<input id="apiKey" type="password" autocomplete="off" spellcheck="false"></label>
-    <p class="note">The key stays in this browser. It is sent only to the API address above.</p>
+    <p class="note">Keys stay in this browser. Each is sent only to its own service, or to the API address above if you change it.</p>
     <details id="account">
       <summary>Account: use your keys on other devices</summary>
       <p class="note">Your keys are encrypted here before they are sent. Do not use your real name or a password from another site. A forgotten password cannot be reset.</p>

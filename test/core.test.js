@@ -323,6 +323,8 @@ test('a chat-only model gets a short prompt without tools', async () => {
 test('each key goes only to its own service, and the next service takes over at the limit', async t => {
   const settings = { apiKey: 'sk-or-one, gsk_two, AIzaThree' };
   assert.deepEqual(services(settings).map(x => [x.name, x.s.apiKey]), [['OpenRouter', 'sk-or-one'], ['Groq', 'gsk_two'], ['Gemini', 'AIzaThree']]);
+  assert.deepEqual(services({ apiKey: 'sk-proj-other' }), []);
+  await assert.rejects(createLLM({ id: 'm', provider: 'api', service: 'OpenRouter' }, { apiKey: 'gsk_two' }), /Add your OpenRouter API key/);
   assert.equal(services({ apiKey: 'gsk_two', apiUrl: 'http://mine' })[0].s.apiUrl, 'http://mine');
   const asked = [];
   t.mock.method(globalThis, 'fetch', async (url, o) => {

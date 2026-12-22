@@ -46,7 +46,7 @@ export function modelPicker(setStatus) {
       ?? models.find(m => m.id.includes('1.5B')) ?? models[0];
     if (best) $('model').value = keyOf(best);
     changed();
-    if (found.errors.cloud) setStatus(found.errors.cloud);
+    if (found.errors.key ?? found.errors.cloud) setStatus(found.errors.key ?? found.errors.cloud);
     return found.errors;
   }
 

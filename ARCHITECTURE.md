@@ -207,5 +207,6 @@ Deployed as Vercel functions. `api/chat/completions.js` exports `POST` and `OPTI
 ## Security rules
 
 Model output is untrusted: render with `textContent` or DOM nodes, never `innerHTML`. Strict CSP with
-`script-src 'self' 'wasm-unsafe-eval'`. Previews use `sandbox="allow-scripts"` with no same-origin. The relay never
+`script-src 'self' 'wasm-unsafe-eval'`. Previews use `sandbox="allow-scripts"` with no same-origin,
+and `sandbox.html` refuses to run anything outside such a frame, or other sites could use it to read saved keys. The relay never
 returns the owner's key or upstream error text to visitors.

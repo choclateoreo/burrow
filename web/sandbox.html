@@ -51,7 +51,8 @@ function run(code) {
 }
 
 addEventListener('message', (e) => {
-  if (e.source !== parent) return;
+  // Without the sandbox attribute this page shares the app's origin, so any site framing it could read saved keys.
+  if (e.source !== parent || self.origin !== 'null') return;
   if (e.data?.type === 'run') run(String(e.data.code));
   if (e.data?.type === 'preview') {
     // document.open keeps this page's CSP but drops this listener: use a new iframe for each preview.

@@ -69,7 +69,7 @@ export function services(settings) {
   const keys = s.apiKey.split(/[\s,]+/).filter(Boolean);
   if (!isOpenRouter(s.apiUrl)) return [{ name: '', s }];
   return SERVICES.map(service => ({ ...service, s: { ...s, apiUrl: service.url,
-    apiKey: keys.filter(k => (SERVICES.find(x => x.key.test(k)) ?? SERVICES[0]) === service).join(',') } }))
+    apiKey: keys.filter(k => service.key.test(k)).join(',') } }))
     .filter(service => service.s.apiKey);
 }
 
@@ -97,7 +97,7 @@ export function backupsFor(models, chosen) {
 }
 
 // Resolves even when a server is down. The returned array carries
-// `errors: {cloud?, ollama?, api?}` so the interface can explain what is missing.
+// `errors: {cloud?, ollama?, api?, key?}` so the interface can explain what is missing.
 export async function listModels(settings, { ollama: wantOllama = true } = {}) {
   const s = withDefaults(settings);
   const errors = {};
@@ -108,6 +108,9 @@ export async function listModels(settings, { ollama: wantOllama = true } = {}) {
     // Without a key OpenRouter is unusable, so services() leaves it out.
     Promise.all(services(s).map(service => attempt('api', listService(service)))).then(lists => lists.flat()),
   ]);
+  if (isOpenRouter(s.apiUrl) && s.apiKey.split(/[\s,]+/).some(k => k && !SERVICES.some(x => x.key.test(k)))) {
+    errors.key = 'One of your API keys is not from a known service, so it was not sent anywhere. For another service, set its API address in Settings.';
+  }
   const browser = BROWSER_MODELS.map(({ fallbackId, ...model }) => model);
   return Object.assign([...shared, ...browser, ...ollama, ...api], { errors });
 }
@@ -142,7 +145,7 @@ export async function createLLM(model, settings, onProgress = () => {}, signal) 
   const s = withDefaults(settings);
   if (model.provider === 'browser') return browserLLM(model, onProgress);
   if (model.provider === 'ollama') return ollamaLLM(model, s, signal);
-  if (model.provider === 'api') return apiLLM(model, services(s).find(x => x.name === (model.service ?? ''))?.s ?? s);
+  if (model.provider === 'api') return apiLLM(model, services(s).find(x => x.name === (model.service ?? ''))?.s ?? { ...s, apiKey: '' });
   if (model.provider === 'cloud') return apiLLM(model, cloud(s));
   throw new Error(`Unknown model provider: ${model.provider}`);
 }
